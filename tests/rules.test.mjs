@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {entry,within,body,presetKey,turnKey} from "../scripts/rules.mjs";
+import {entry,within,body,sourceBody,presetKey,turnKey} from "../scripts/rules.mjs";
 const point=(x,y=0,z=0)=>({x,y,z,rx:0,ry:0});
 test("an outside-to-outside drag enters a stationary or moving aura",()=>{
   assert.ok(Math.abs(entry(point(-30),point(30),point(0),10).x+10)<0.001);
@@ -23,4 +23,31 @@ test("map scale and translated 2024 item names",()=>{
 });
 test("turn keys change for different combatants in the same round",()=>{
   assert.notEqual(turnKey({id:"c"},{round:1,combatantId:"a"}),turnKey({id:"c"},{round:1,combatantId:"b"}));
+});
+
+const scene={grid:{size:100,distance:5,units:"ft"}};
+const tokenAt=(x,y,width=1,height=1)=>({parent:scene,width,height,x:x*100,y:y*100,elevation:0});
+const woodland={preset:"woodland",anchor:"follow"};
+test("woodland covers the highlighted 2-by-1 offset on entry, sweep and turn end",()=>{
+  const source=tokenAt(0,0), aura=sourceBody(woodland,source);
+  const edge=body(tokenAt(2,-1)), outside=body(tokenAt(3,-1));
+  assert.ok(within(aura,edge,10));
+  assert.ok(!within(aura,body(tokenAt(2,2)),10));
+  assert.ok(!within(aura,outside,10));
+  assert.ok(entry(outside,edge,aura,10));
+  assert.ok(entry(sourceBody(woodland,source,tokenAt(-1,0)),aura,edge,10));
+  assert.equal(entry(edge,body(tokenAt(1,-1)),aura,10),null);
+  assert.ok(!within(aura,{...edge,z:10},10));
+});
+test("emanation size scales once with the caster, while custom radii retain their geometry",()=>{
+  const large=tokenAt(0,0,2,2);
+  const guardians=sourceBody({preset:"guardians",anchor:"follow"},large);
+  assert.ok(within(guardians,body(tokenAt(4,2)),15));
+  assert.ok(!within(guardians,body(tokenAt(4,3)),15));
+  assert.equal(sourceBody(woodland,tokenAt(0,0,1,2)).sourceRadius,5);
+  assert.deepEqual(sourceBody({mode:"custom",anchor:"follow"},large),body(large));
+  assert.deepEqual(sourceBody({mode:"custom",anchor:"fixed"},large),body(large));
+  const medium=sourceBody(woodland,tokenAt(0,0));
+  assert.ok(within(medium,body(tokenAt(2,1,2,2)),10));
+  assert.ok(!within(medium,body(tokenAt(3,1,2,2)),10));
 });

@@ -39,12 +39,22 @@ export function body(token, at = token) {
     z: (at.elevation ?? token.elevation ?? 0) * feetPerUnit(token.parent),
     rx: Math.max(0, w - 1) * unit / 2, ry: Math.max(0, h - 1) * unit / 2 };
 }
+export function sourceBody(zone, token, at = token) {
+  const shape = body(token, at);
+  if (!PRESETS[zone.preset] || zone.anchor !== "follow") return shape;
+  // dnd5e expands an emanation's circular template by half the caster's larger dimension.
+  const size = Math.max(at.width ?? token.width, at.height ?? token.height);
+  const sourceRadius = size * token.parent.grid.distance * feetPerUnit(token.parent) / 2;
+  return { ...shape, rx: 0, ry: 0, sourceRadius };
+}
 function residual(point, center, axis, extent) {
   const delta = point[axis] - center[axis];
   return delta - Math.max(-extent, Math.min(extent, delta));
 }
 export function distanceSquared(a, b) {
-  return residual(a,b,"x",a.rx+b.rx) ** 2 + residual(a,b,"y",a.ry+b.ry) ** 2 + (a.z-b.z) ** 2;
+  const dx = residual(a,b,"x",a.rx+b.rx), dy = residual(a,b,"y",a.ry+b.ry);
+  const horizontal = Math.max(0, Math.hypot(dx,dy) - (a.sourceRadius ?? b.sourceRadius ?? 0));
+  return horizontal ** 2 + (a.z-b.z) ** 2;
 }
 export const within = (a,b,r) => distanceSquared(a,b) <= r*r + 1e-7;
 export function interpolate(a,b,t) {

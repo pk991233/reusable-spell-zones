@@ -1,5 +1,5 @@
 import { sees } from "./visibility.mjs";
-import { ID, body, creatureKey, entry, turnKey, within } from "./rules.mjs";
+import { ID, body, creatureKey, entry, sourceBody, turnKey, within } from "./rules.mjs";
 import { askCaster, configure, setupInterface } from "./interface.mjs";
 import { installCastHooks, resolveActivity } from "./activities.mjs";
 
@@ -32,7 +32,7 @@ function sceneZones(scene) {
   }
   return zones;
 }
-const center=({source,zone})=>zone.anchor==="fixed"?zone.point:body(source);
+const center=({source,zone})=>zone.anchor==="fixed"?zone.point:sourceBody(zone,source);
 function eligible({source,zone},target) {
   return !!target?.actor && ["npc","character","vehicle","group"].includes(target.actor.type) &&
     creatureKey(target)!==creatureKey(source) && !zone.exempt?.includes(creatureKey(target));
@@ -114,12 +114,13 @@ function moved(token,movement) {
     const movingAura=row.source.id===token.id && row.zone.anchor==="follow";
     if(!row.zone.events.includes(movingAura?"sweep":"enter"))continue;
     const targets=movingAura?token.parent.tokens:[token];
+    const path=points.map(point=>movingAura?sourceBody(row.zone,token,point):body(token,point));
     for(const target of targets) {
       if(!eligible(row,target)) continue;
       const fixed=movingAura?body(target):center(row);
       for(let i=1;i<points.length;i++) {
         const point=points[i];
-        const hit=entry(body(token,points[i-1]),body(token,point),fixed,row.zone.radius,point.action==="blink" || point.action==="teleport" || point.teleport===true);
+        const hit=entry(path[i-1],path[i],fixed,row.zone.radius,point.action==="blink" || point.action==="teleport" || point.teleport===true);
         if(hit) enqueue(row,target,key,hit,token);
       }
     }
