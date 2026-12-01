@@ -2,6 +2,8 @@ import { sees } from "./visibility.mjs";
 import { ID, body, creatureKey, entry, sourceBody, turnKey, within } from "./rules.mjs";
 import { confirmWoodlandSave, configure, setupInterface } from "./interface.mjs";
 import { installCastHooks, resolveActivity } from "./activities.mjs";
+import {installTemplateHooks,templatePoint,templateRow} from "./templates.mjs";
+import {installZoneAttacks} from "./zone-attacks.mjs";
 
 const gm=()=>game.user?.isActiveGM;
 const warn=e=>{ console.error(ID,e); ui.notifications.error(`持續範圍：${e.message ?? e}`); };
@@ -17,11 +19,15 @@ function live(effect,zone) {
 function sceneZones(scene) {
   const zones=[];
   if(!scene) return zones;
+  for(const template of scene.templates) {
+    const row=templateRow(template);
+    if(row && live(row.effect,row.zone)) zones.push(row);
+  }
   for(const source of scene.tokens) {
     if(!source.actor) continue;
     for(const effect of source.actor.effects) {
       const zone=effect.getFlag(ID,"zone");
-      if(!zone || !live(effect,zone)) continue;
+      if(!zone || zone.anchor==="template" || !live(effect,zone)) continue;
       if(source.uuid!==zone.sourceUuid) {
         if(zone.anchor==="fixed" || !source.actorLink) continue;
         if(scene.id===zone.sourceScene && scene.tokens.some(t=>t.uuid===zone.sourceUuid)) continue;
@@ -32,10 +38,10 @@ function sceneZones(scene) {
   }
   return zones;
 }
-const center=({source,zone})=>zone.anchor==="fixed"?zone.point:sourceBody(zone,source);
+const center=({source,zone,template})=>template?templatePoint(template,zone):zone.anchor==="fixed"?zone.point:sourceBody(zone,source);
 function eligible({source,zone},target) {
   return !!target?.actor && ["npc","character","vehicle","group"].includes(target.actor.type) &&
-    creatureKey(target)!==creatureKey(source) && !zone.exempt?.includes(creatureKey(target));
+    ((zone.anchor==="template" && zone.includeSource) || creatureKey(target)!==creatureKey(source)) && !zone.exempt?.includes(creatureKey(target));
 }
 function requestSync() {
   if(!gm() || !game.ready || !canvas.scene) return;
@@ -87,12 +93,13 @@ function enqueue(row,target,key,contact=null,mover=null) {
   if(!visible) return;
   resolution=resolution.then(()=>trigger(row,target,key)).catch(warn);
 }
-async function trigger({source,effect,zone},target,key) {
-  if(!gm() || !live(effect,zone) || !target.parent.tokens.has(target.id) || canvas.scene?.id!==target.parent.id) return;
+async function trigger({source,effect,zone,template},target,key) {
+  if(!gm() || !live(effect,zone) || (template && !target.parent.templates.has(template.id)) ||
+    !target.parent.tokens.has(target.id) || canvas.scene?.id!==target.parent.id) return;
   const who=creatureKey(target), history=effect.getFlag(ID,"ledger")??[];
   if(history.filter(use=>use.key===key && use.who===who).length>=zone.limit) return;
   if(zone.preset==="woodland" && !await confirmWoodlandSave(zone,source,target)) return;
-  if(!gm() || !live(effect,zone) || !source.parent.tokens.has(source.id) || !target.parent.tokens.has(target.id)) return;
+  if(!gm() || !live(effect,zone) || (!template && !source.parent.tokens.has(source.id)) || !target.parent.tokens.has(target.id)) return;
   const reservation={key,who,id:foundry.utils.randomID()};
   // Retain preceding turns so a delayed end-turn hook cannot reopen a spent use.
   const keys=new Set([key]);
@@ -101,6 +108,20 @@ async function trigger({source,effect,zone},target,key) {
   if(!live(effect,zone)) return;
   const resolved=await resolveActivity(zone,source,target);
   if(!resolved && live(effect,zone)) await effect.setFlag(ID,"ledger",(effect.getFlag(ID,"ledger")??[]).filter(use=>use.id!==reservation.id));
+}
+function appeared(row) {
+  if(!row.zone.events.includes("appear")) return;
+  const scene=game.scenes.get(row.zone.sourceScene);
+  if(scene?.id!==canvas.scene?.id) return;
+  const combat=currentCombat(scene);
+  const key=combat?turnKey(combat,combat.current):`appear/${row.effect.uuid}`;
+  for(const target of scene.tokens) if(within(center(row),body(target),row.zone.radius)) enqueue(row,target,key);
+}
+function swept(row,from,to,key) {
+  if(!row.zone.events.includes("sweep")) return;
+  for(const target of row.template.parent.tokens) {
+    if(eligible(row,target) && entry(from,to,body(target),row.zone.radius)) enqueue(row,target,key);
+  }
 }
 function moved(token,movement) {
   if(!gm() || token.parent.id!==canvas.scene?.id) return;
@@ -145,7 +166,19 @@ async function expire() {
 }
 Hooks.once("init",()=>setupInterface(requestSync));
 Hooks.once("ready",()=>{
-  installCastHooks();
+  const splitAttack=installZoneAttacks(sceneZones,center);
+  installCastHooks(splitAttack);
+  installTemplateHooks({live,currentCombat,appeared,swept,warn});
+  const startArea=effect=>{
+    const zone=effect.getFlag(ID,"zone");
+    if(!gm() || !zone || zone.anchor==="template" || !zone.events.includes("appear") || !live(effect,zone)) return;
+    const source=fromUuidSync(zone.sourceUuid);
+    if(source) appeared({source,effect,zone});
+  };
+  Hooks.on("createActiveEffect",startArea);
+  Hooks.on("updateActiveEffect",(effect,change)=>{
+    if(foundry.utils.getProperty(change,`flags.${ID}.zone`)) startArea(effect);
+  });
   game.modules.get(ID).api={configure};
   Hooks.on("moveToken",moved);
   Hooks.on("combatTurnChange",turnChanged);

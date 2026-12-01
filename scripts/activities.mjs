@@ -32,7 +32,8 @@ async function begin(activity,usage,dialog,message,config) {
   const start=raw.system.activities[activity.id];
   const duration=foundry.utils.deepClone(activity.duration.toObject?.() ?? activity.duration);
   const durationData={value:duration.value,units:duration.units,concentration:activity.duration.concentration,override:true};
-  if (config.preset) Object.assign(durationData,{value:"10",units:"minute",concentration:true});
+  const minutes=PRESETS[config.preset]?.minutes ?? 10;
+  if (config.preset) Object.assign(durationData,{value:String(minutes),units:"minute",concentration:true});
   const carrier={...start,type:"utility",target:targetData("self"),duration:durationData,effects:[],roll:{prompt:false,formula:""},otherActivityId:"none"};
   raw.system.activities={[activity.id]:carrier};
   raw.effects=[];
@@ -40,7 +41,7 @@ async function begin(activity,usage,dialog,message,config) {
   const clone=transient(raw,original.actor);
   const repeat=original.system.activities.get(config.repeat);
   const dc=Number(repeat?.save?.dc?.value ?? activity.save?.dc?.value ?? original.actor.system.abilities?.[activity.spellcastingAbility]?.dc ?? original.actor.system.attributes.spell?.dc);
-  const context={source,original,choices,config,dc,seconds:config.preset?600:durationSeconds(activity.duration)};
+  const context={source,original,choices,config,dc,seconds:config.preset?minutes*60:durationSeconds(activity.duration)};
   pending.set(castId,context);
   try {
     const result=await clone.system.activities.get(activity.id).use({...usage,create:{measuredTemplate:false},subsequentActions:false},dialog,message);
@@ -60,11 +61,16 @@ async function attach(context,activity,usage,results) {
   const zone={...config,...choices,dc,level,name:original.name,itemId:original.id,actorId:actor.id,
     sourceUuid:source.uuid,sourceScene:source.parent.id,userId:game.user.id,expires:seconds?game.time.worldTime+seconds:null,
     concentration:!!concentration};
+  if (zone.anchor==="template") zone.templateId=foundry.utils.randomID();
+  const combat=game.combat;
+  if(combat?.started && (!combat.scene || combat.scene.id===source.parent.id)) {
+    zone.castTurn={combatId:combat.id,round:combat.round,turn:combat.turn,combatantId:combat.current.combatantId};
+  }
   if(concentration) await concentration.setFlag(ID,"zone",zone);
   else await actor.createEmbeddedDocuments("ActiveEffect",[{name:original.name,img:original.img,origin:original.uuid,
     transfer:false,duration:seconds?{startTime:game.time.worldTime,seconds}:{},flags:{[ID]:{zone}}}]);
 }
-export function installCastHooks() {
+export function installCastHooks(splitAttack=()=>false) {
   Hooks.on("dnd5e.postUseActivity",(activity,usage,results)=>{
     const context=pending.get(activity.item.flags[ID]?.castId);
     if(context && !context.write) context.write=attach(context,activity,usage,results);
@@ -75,7 +81,10 @@ export function installCastHooks() {
   for (const [cls,originalUse] of originalUses) {
     Object.defineProperty(cls.prototype,"use",{configurable:true,writable:true,value:function(usage={},dialog={},message={}) {
       const config=!this.item.flags[ID]?.internal && this.item.actor && configFor(this.item);
-      if (!config || config.start!==this.id) return originalUse.call(this,usage,dialog,message);
+      if (!config || config.start!==this.id) {
+        const activity=splitAttack(this,usage) ? this.clone({attackRollPerTarget:"always"},{keepId:true}) : this;
+        return originalUse.call(activity,usage,dialog,message);
+      }
       if (casting.has(this.uuid)) return;
       casting.add(this.uuid);
       return begin(this,usage,dialog,message,config).finally(()=>casting.delete(this.uuid));
@@ -92,9 +101,9 @@ export function repeatItem(zone,source) {
   const a=base ?? {_id:id};
   if(zone.preset) {
     const p=PRESETS[zone.preset];
-    Object.assign(a,{type:"save",name:item.name,save:{ability:["wis"],dc:{}},
+    Object.assign(a,{type:"save",name:item.name,save:{ability:[p.save??"wis"],dc:{}},
       damage:{onSave:"half",parts:[{number:p.dice+Math.max(0,zone.level-p.base),denomination:8,
-        types:[zone.type??"force"],scaling:{mode:"",number:0}}]},effects:[],otherActivityId:"none"});
+        types:[zone.type??p.damage??"force"],scaling:{mode:"",number:0}}]},effects:[],otherActivityId:"none"});
     raw.effects=[];
   }
   if(a.save && Number.isFinite(zone.dc)) a.save.dc={calculation:"",formula:String(zone.dc)};

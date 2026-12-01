@@ -1,8 +1,8 @@
 {
   "id": "reusable-spell-zones",
   "title": "持續範圍自動結算 · Reusable Spell Zones",
-  "description": "依 Token 移動與戰鬥回合結算持續範圍。內建 2024 靈體守衛與咒喚林地精群，支援自訂物品活動。",
-  "version": "0.3.0",
+  "description": "自動結算跟隨來源、固定位置與可移動模板的持續範圍。內建靈體守衛、咒喚林地精群與火焰之雨，可在其他物品上自訂。",
+  "version": "0.4.0",
   "authors": [{"name": "pk991233"}],
   "compatibility": {"minimum": "13.347", "verified": "13.351", "maximum": "13"},
   "relationships": {
@@ -12,5 +12,5 @@
   "esmodules": ["scripts/main.mjs"],
   "url": "https://github.com/pk991233/reusable-spell-zones",
   "manifest": "https://github.com/pk991233/reusable-spell-zones/releases/latest/download/module.json",
-  "download": "https://github.com/pk991233/reusable-spell-zones/releases/download/v0.3.0/reusable-spell-zones.zip"
+  "download": "https://github.com/pk991233/reusable-spell-zones/releases/download/v0.4.0/reusable-spell-zones.zip"
 }

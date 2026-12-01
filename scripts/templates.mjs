@@ -1,0 +1,121 @@
+import {ID, feetPerUnit, turnKey} from "./rules.mjs";
+
+export function templatePoint(template, zone, at=template) {
+  const scene=template.parent, unit=feetPerUnit(scene), scale=scene.grid.distance*unit/scene.grid.size;
+  return {x:at.x*scale,y:at.y*scale,z:at.elevation*unit,rx:0,ry:0,height:zone.height??0};
+}
+
+export function templateRow(template) {
+  const uuid=template.getFlag(ID,"effect");
+  if(!uuid) return null;
+  const effect=fromUuidSync(uuid), zone=effect?.getFlag(ID,"zone");
+  if(zone?.templateId!==template.id || zone.sourceScene!==template.parent.id) return null;
+  const source=fromUuidSync(zone.sourceUuid) ?? {actor:effect.parent,actorLink:true,uuid:zone.sourceUuid,parent:template.parent};
+  return {effect,zone,source,template};
+}
+
+const position=doc=>({x:doc.x,y:doc.y,elevation:doc.elevation});
+const samePosition=(a,b)=>a.x===b.x && a.y===b.y && a.elevation===b.elevation;
+export function movementError(zone, from, to, combat, previousTurn, actionUsed) {
+  if(zone.moveRange>0 && Math.hypot(to.x-from.x,to.y-from.y,to.z-from.z)>zone.moveRange+1e-6)
+    return `模板每次最多移動 ${zone.moveRange} 呎。`;
+  if(!zone.moveAction || !combat) return;
+  if(combat.combatant?.token?.uuid!==zone.sourceUuid) return "只能在施放者自己的回合移動模板。";
+  const cast=zone.castTurn;
+  if(cast?.combatId===combat.id && (combat.round<cast.round || (combat.round===cast.round && combat.turn<=cast.turn)))
+    return "從施放後的下一個自己的回合起，才能移動模板。";
+  if(previousTurn===turnKey(combat,combat.current) || actionUsed) return "本回合已使用動作。";
+}
+
+export function installTemplateHooks({live,currentCombat,appeared,swept,warn}) {
+  let writes=Promise.resolve();
+  const schedule=fn=>{if(game.user.isActiveGM) writes=writes.then(()=>game.user.isActiveGM && fn()).catch(warn);};
+  async function ensure(effect) {
+    const zone=effect.getFlag(ID,"zone");
+    if(zone?.anchor!=="template" || !live(effect,zone)) return;
+    const scene=game.scenes.get(zone.sourceScene);
+    if(!scene || scene.templates.has(zone.templateId)) return;
+    if(effect.getFlag(ID,"templateCreated")) return effect.delete();
+    const unit=feetPerUnit(scene), scale=scene.grid.size/(scene.grid.distance*unit);
+    await scene.createEmbeddedDocuments("MeasuredTemplate",[{_id:zone.templateId,t:"circle",
+      x:Math.round(zone.point.x*scale),y:Math.round(zone.point.y*scale),elevation:zone.point.z/unit,
+      distance:zone.radius/unit,author:zone.userId,fillColor:zone.preset==="rain"?"#e45a22":"#648abc",
+      flags:{[ID]:{effect:effect.uuid}}}],{keepId:true});
+    if(effect.parent.effects.has(effect.id)) await effect.setFlag(ID,"templateCreated",true);
+  }
+  function check(template,row,from,to) {
+    const {zone,source}=row, combat=currentCombat(template.parent);
+    const used=game.modules.get("midi-qol")?.active && source.actor.getFlag("midi-qol","actions")?.action;
+    return movementError(zone,templatePoint(template,zone,from),templatePoint(template,zone,to),combat,
+      template.getFlag(ID,"moveTurn"),used);
+  }
+  Hooks.on("preUpdateMeasuredTemplate",(template,change,options)=>{
+    if(!template.getFlag(ID,"effect")) return;
+    const row=templateRow(template);
+    if(!row) return;
+    if("distance" in change || "t" in change) {
+      if((change.distance??template.distance)!==template.distance || (change.t??template.t)!==template.t) {
+        ui.notifications.warn("請在施放前從物品設定範圍尺寸。");return false;
+      }
+    }
+    if(!["x","y","elevation"].some(key=>key in change) || (options.zoneMove && game.user.isActiveGM)) return;
+    const from=position(template),to={...from};
+    for(const key of Object.keys(from)) if(key in change) {to[key]=change[key];delete change[key];}
+    if(samePosition(from,to)) return;
+    const error=check(template,row,from,to);
+    if(error || !game.users.activeGM) {ui.notifications.warn(error??"需要一位 GM 在線。");return false;}
+    const combat=currentCombat(template.parent);
+    foundry.utils.setProperty(change,`flags.${ID}.moveRequest`,{id:foundry.utils.randomID(),from,to,
+      turn:combat?turnKey(combat,combat.current):null});
+  });
+  Hooks.on("updateMeasuredTemplate",(template,change,options,userId)=>{
+    const request=foundry.utils.getProperty(change,`flags.${ID}.moveRequest`);
+    if(!request || options.zoneMove) return;
+    schedule(async()=>{
+      const row=templateRow(template), user=game.users.get(userId);
+      if(!row || !live(row.effect,row.zone) || !user || !(user.isGM || template.testUserPermission(user,"OWNER"))) return;
+      const {from,to}=request, combat=currentCombat(template.parent);
+      if(!to || !from || ![to.x,to.y,to.elevation].every(Number.isFinite) || !samePosition(from,template) ||
+        request.turn!==(combat?turnKey(combat,combat.current):null)) return;
+      const error=check(template,row,from,to);
+      if(error) return ui.notifications.warn(error);
+      const moveTurn=combat && row.zone.moveAction ? request.turn : null;
+      await template.update({...position(to),[`flags.${ID}.moveTurn`]:moveTurn},{zoneMove:true});
+      if(combat && canvas.scene?.id===template.parent.id) swept(row,templatePoint(template,row.zone,from),
+        templatePoint(template,row.zone,to),request.turn);
+      if(moveTurn && game.modules.get("midi-qol")?.active) await row.source.actor.setFlag("midi-qol","actions.action",true);
+    });
+  });
+  Hooks.on("createMeasuredTemplate",template=>{
+    if(!game.user.isActiveGM) return;
+    const row=templateRow(template);
+    if(row && live(row.effect,row.zone)) appeared(row);
+  });
+  Hooks.on("deleteMeasuredTemplate",template=>schedule(async()=>{
+    const row=templateRow(template);
+    if(row) await row.effect.delete();
+  }));
+  Hooks.on("deleteActiveEffect",effect=>schedule(async()=>{
+    const z=effect.getFlag(ID,"zone"), template=game.scenes.get(z?.sourceScene)?.templates.get(z?.templateId);
+    if(template?.getFlag(ID,"effect")===effect.uuid) await template.delete();
+  }));
+  function effectChanged(effect) {
+    const zone=effect.getFlag(ID,"zone");
+    if(zone?.anchor==="template") schedule(()=>ensure(effect));
+  }
+  Hooks.on("createActiveEffect",effectChanged);
+  Hooks.on("updateActiveEffect",effectChanged);
+  function reconcile() {
+    schedule(async()=>{
+      const actors=new Set(game.actors.contents);
+      for(const scene of game.scenes) {
+        for(const token of scene.tokens) if(!token.actorLink && token.actor) actors.add(token.actor);
+        for(const template of scene.templates) if(template.getFlag(ID,"effect") && !templateRow(template)) await template.delete();
+      }
+      for(const actor of actors) for(const effect of actor.effects) if(effect.getFlag(ID,"zone")?.templateId) await ensure(effect);
+    });
+  }
+  Hooks.on("userConnected",reconcile);
+  Hooks.on("deleteToken",reconcile);
+  reconcile();
+}

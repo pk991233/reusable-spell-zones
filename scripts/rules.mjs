@@ -1,8 +1,10 @@
 export const ID = "reusable-spell-zones";
-export const EVENTS = { sweep: "範圍移到生物身上", enter: "生物移進範圍", end: "生物在範圍內結束自己的回合" };
+export const EVENTS = { sweep: "範圍移到生物身上", enter: "生物移進範圍", end: "生物在範圍內結束自己的回合", appear: "範圍出現時" };
 export const PRESETS = {
   guardians: { name: "靈體守衛", aliases: ["spiritguardians", "靈體守衛", "灵体卫士", "靈體衛士", "灵体守卫"], radius: 15, base: 3, dice: 3 },
-  woodland: { name: "咒喚林地精群", aliases: ["conjurewoodlandbeings", "咒喚林地精群", "咒唤林地精群", "召喚林地生物", "召唤林地生物"], radius: 10, base: 4, dice: 5 }
+  woodland: { name: "咒喚林地精群", aliases: ["conjurewoodlandbeings", "咒喚林地精群", "咒唤林地精群", "召喚林地生物", "召唤林地生物"], radius: 10, base: 4, dice: 5 },
+  rain: {name:"火焰之雨", aliases:["rainoffire","火焰之雨"], radius:20, base:3, dice:3,
+    save:"dex", damage:"fire", minutes:1}
 };
 export function presetKey(item) {
   if (item.type !== "spell" || item.system.source?.rules === "2014" || /legacy|2014/i.test(item.name)) return;
@@ -23,7 +25,10 @@ export function configFor(item) {
   const activities = item.system.activities.contents;
   const start = activities.find(a => a.consumption?.spellSlot && a.activation?.type === "action")
     ?? activities.find(a => a.activation?.type === "action") ?? activities[0];
-  return { preset: key, anchor: "follow", radius: PRESETS[key].radius, events: Object.keys(EVENTS),
+  const template = key==="rain" ? {anchor:"template",height:40,placementRange:120,moveRange:60,
+    moveAction:true,includeSource:true,attackAdvantage:true,hitDice:"1d6",hitType:"necrotic"} : {};
+  return { preset: key, anchor: "follow", radius: PRESETS[key].radius, ...template,
+    events: Object.keys(EVENTS).filter(event=>event!=="appear" || key==="rain"),
     limit: 1, start: start?.id, repeat: activities.find(a => a.save)?.id };
 }
 export function feetPerUnit(scene) {
@@ -51,12 +56,17 @@ function residual(point, center, axis, extent) {
   const delta = point[axis] - center[axis];
   return delta - Math.max(-extent, Math.min(extent, delta));
 }
-export function distanceSquared(a, b) {
+export function distanceSquared(a, b, radius=0) {
   const dx = residual(a,b,"x",a.rx+b.rx), dy = residual(a,b,"y",a.ry+b.ry);
   const horizontal = Math.max(0, Math.hypot(dx,dy) - (a.sourceRadius ?? b.sourceRadius ?? 0));
+  const cylinder = a.height>0 ? a : b.height>0 ? b : null;
+  if (cylinder) {
+    const z = cylinder===a ? b.z : a.z;
+    return Math.max(horizontal, radius+cylinder.z-z, radius+z-cylinder.z-cylinder.height) ** 2;
+  }
   return horizontal ** 2 + (a.z-b.z) ** 2;
 }
-export const within = (a,b,r) => distanceSquared(a,b) <= r*r + 1e-7;
+export const within = (a,b,r) => distanceSquared(a,b,r) <= r*r + 1e-7;
 export function interpolate(a,b,t) {
   return { ...a, x:a.x+(b.x-a.x)*t, y:a.y+(b.y-a.y)*t, z:a.z+(b.z-a.z)*t };
 }
@@ -68,7 +78,7 @@ export function entry(from,to,other,radius,teleport=false) {
   let lo=0, hi=1;
   for (let i=0;i<42;i++) {
     const a=(2*lo+hi)/3, b=(lo+2*hi)/3;
-    if (distanceSquared(interpolate(from,to,a),other) < distanceSquared(interpolate(from,to,b),other)) hi=b;
+    if (distanceSquared(interpolate(from,to,a),other,radius) < distanceSquared(interpolate(from,to,b),other,radius)) hi=b;
     else lo=a;
   }
   hi = within(to,other,radius) ? 1 : (lo+hi)/2;
