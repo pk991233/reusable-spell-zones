@@ -1,0 +1,75 @@
+export const ID = "reusable-spell-zones";
+export const EVENTS = { sweep: "範圍移到生物身上", enter: "生物移進範圍", end: "生物在範圍內結束自己的回合" };
+export const PRESETS = {
+  guardians: { name: "靈體守衛", aliases: ["spiritguardians", "靈體守衛", "灵体卫士", "靈體衛士", "灵体守卫"], radius: 15, base: 3, dice: 3 },
+  woodland: { name: "咒喚林地精群", aliases: ["conjurewoodlandbeings", "咒喚林地精群", "咒唤林地精群", "召喚林地生物", "召唤林地生物"], radius: 10, base: 4, dice: 5 }
+};
+export function presetKey(item) {
+  if (item.type !== "spell" || item.system.source?.rules === "2014" || /legacy|2014/i.test(item.name)) return;
+  const clean = s => String(s ?? "").toLowerCase().replace(/[^a-z\u3400-\u9fff]/g, "");
+  const names = [clean(item.system.identifier), clean(item.name)];
+  for (const [key, preset] of Object.entries(PRESETS)) {
+    if (preset.aliases.some(a => names.some(n => n === a || (n.includes(a) && /[a-z]/.test(n) && /[\u3400-\u9fff]/.test(n))))) return key;
+  }
+}
+export const creatureKey = token => token.actorLink ? token.actor?.uuid : token.uuid;
+export const turnKey = (combat, state) => `${combat.id}/${state.round}/${state.combatantId}`;
+export function configFor(item) {
+  const custom = item.getFlag(ID, "config");
+  if (custom?.mode === "off") return;
+  if (custom?.mode === "custom") return custom;
+  const key = presetKey(item);
+  if (!key || !game.settings.get(ID, key)) return;
+  const activities = item.system.activities.contents;
+  const start = activities.find(a => a.consumption?.spellSlot && a.activation?.type === "action")
+    ?? activities.find(a => a.activation?.type === "action") ?? activities[0];
+  return { preset: key, anchor: "follow", radius: PRESETS[key].radius, events: Object.keys(EVENTS),
+    limit: 1, start: start?.id, repeat: activities.find(a => a.save)?.id };
+}
+export function feetPerUnit(scene) {
+  const units = String(scene.grid.units ?? "").trim().toLowerCase();
+  return /^(m|meters?|metres?|公尺|米)$/.test(units) ? 1 / 0.3048 : 1;
+}
+// Distances between the nearest occupied square centers, with a circular radius and elevation.
+export function body(token, at = token) {
+  const grid = token.parent.grid;
+  const unit = grid.distance * feetPerUnit(token.parent), factor = unit / grid.size;
+  const w = at.width ?? token.width, h = at.height ?? token.height;
+  return { x: at.x * factor + w * unit / 2, y: at.y * factor + h * unit / 2,
+    z: (at.elevation ?? token.elevation ?? 0) * feetPerUnit(token.parent),
+    rx: Math.max(0, w - 1) * unit / 2, ry: Math.max(0, h - 1) * unit / 2 };
+}
+function residual(point, center, axis, extent) {
+  const delta = point[axis] - center[axis];
+  return delta - Math.max(-extent, Math.min(extent, delta));
+}
+export function distanceSquared(a, b) {
+  return residual(a,b,"x",a.rx+b.rx) ** 2 + residual(a,b,"y",a.ry+b.ry) ** 2 + (a.z-b.z) ** 2;
+}
+export const within = (a,b,r) => distanceSquared(a,b) <= r*r + 1e-7;
+export function interpolate(a,b,t) {
+  return { ...a, x:a.x+(b.x-a.x)*t, y:a.y+(b.y-a.y)*t, z:a.z+(b.z-a.z)*t };
+}
+// Squared distance to a rectangle is convex along a line. Find the closest point,
+// then bisect the incoming edge to locate the first contact, including fast drags.
+export function entry(from,to,other,radius,teleport=false) {
+  if (within(from,other,radius)) return null;
+  if (teleport) return within(to,other,radius) ? to : null;
+  let lo=0, hi=1;
+  for (let i=0;i<42;i++) {
+    const a=(2*lo+hi)/3, b=(lo+2*hi)/3;
+    if (distanceSquared(interpolate(from,to,a),other) < distanceSquared(interpolate(from,to,b),other)) hi=b;
+    else lo=a;
+  }
+  hi = within(to,other,radius) ? 1 : (lo+hi)/2;
+  if (!within(interpolate(from,to,hi),other,radius)) return null;
+  lo=0;
+  for (let i=0;i<28;i++) {
+    const mid=(lo+hi)/2;
+    if (within(interpolate(from,to,mid),other,radius)) hi=mid; else lo=mid;
+  }
+  return interpolate(from,to,hi);
+}
+export function durationSeconds(duration) {
+  return Number(duration?.value || 0) * ({ turn:6, round:6, minute:60, hour:3600, day:86400, week:604800, month:2592000, year:31536000 }[duration?.units] ?? 0);
+}

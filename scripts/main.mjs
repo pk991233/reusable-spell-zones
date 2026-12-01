@@ -1,0 +1,158 @@
+import { sees } from "./visibility.mjs";
+import { ID, body, creatureKey, entry, turnKey, within } from "./rules.mjs";
+import { askCaster, configure, setupInterface } from "./interface.mjs";
+import { installCastHooks, resolveActivity } from "./activities.mjs";
+
+const gm=()=>game.user?.isActiveGM;
+const warn=e=>{ console.error(ID,e); ui.notifications.error(`持續範圍：${e.message ?? e}`); };
+const affected=new Set();
+let syncing=false, dirty=false, resolution=Promise.resolve();
+const activeEffect=e=>e && !e.disabled && !e.isSuppressed;
+function live(effect,zone) {
+  return activeEffect(effect) && effect.parent?.effects?.has(effect.id) &&
+    (!zone.preset || game.settings.get(ID,zone.preset)) &&
+    (!zone.concentration || effect.statuses.has(CONFIG.specialStatusEffects.CONCENTRATING)) &&
+    (zone.expires==null || game.time.worldTime<zone.expires);
+}
+function sceneZones(scene) {
+  const zones=[];
+  if(!scene) return zones;
+  for(const source of scene.tokens) {
+    if(!source.actor) continue;
+    for(const effect of source.actor.effects) {
+      const zone=effect.getFlag(ID,"zone");
+      if(!zone || !live(effect,zone)) continue;
+      if(source.uuid!==zone.sourceUuid) {
+        if(zone.anchor==="fixed" || !source.actorLink) continue;
+        if(scene.id===zone.sourceScene && scene.tokens.some(t=>t.uuid===zone.sourceUuid)) continue;
+        if(scene.tokens.find(t=>t.actorLink && t.actorId===zone.actorId)?.id!==source.id) continue;
+      }
+      zones.push({source,effect,zone});
+    }
+  }
+  return zones;
+}
+const center=({source,zone})=>zone.anchor==="fixed"?zone.point:body(source);
+function eligible({source,zone},target) {
+  return !!target?.actor && ["npc","character","vehicle","group"].includes(target.actor.type) &&
+    creatureKey(target)!==creatureKey(source) && !zone.exempt?.includes(creatureKey(target));
+}
+function requestSync() {
+  if(!gm() || !game.ready || !canvas.scene) return;
+  dirty=true;
+  if(syncing) return;
+  syncing=true;
+  (async()=>{
+    try { while(dirty && gm()) { dirty=false; await syncSpeeds(); } }
+    catch(e){warn(e);} finally{syncing=false;}
+  })();
+}
+function rememberMarkers() {
+  if(!gm()) return;
+  for(const actor of game.actors) if(actor.effects.some(e=>e.getFlag(ID,"slow"))) affected.add(actor.uuid);
+  for(const scene of game.scenes) for(const token of scene.tokens) {
+    if(!token.actorLink && token.actor?.effects.some(e=>e.getFlag(ID,"slow"))) affected.add(token.actor.uuid);
+  }
+}
+async function syncSpeeds() {
+  const scene=canvas.scene;
+  if(!scene) return;
+  const wanted=new Map();
+  const zones=sceneZones(scene).filter(row=>row.zone.preset==="guardians");
+  for(const t of scene.tokens) {
+    if(zones.some(row=>eligible(row,t) && within(center(row),body(t),row.zone.radius))) wanted.set(t.actor.uuid,t.actor);
+  }
+  for(const uuid of new Set([...affected,...wanted.keys()])) {
+    const actor=wanted.get(uuid) ?? await fromUuid(uuid);
+    if(!actor){affected.delete(uuid);continue;}
+    const slows=actor.effects.filter(e=>e.getFlag(ID,"slow"));
+    if(wanted.has(uuid)) {
+      affected.add(uuid);
+      if(!slows.length) await actor.createEmbeddedDocuments("ActiveEffect",[{name:"靈體守衛 · 速度減半",
+        img:"icons/svg/wing.svg",transfer:false,flags:{[ID]:{slow:true}},changes:["walk","fly","swim","climb","burrow"].map(k=>({
+          key:`system.attributes.movement.${k}`,mode:CONST.ACTIVE_EFFECT_MODES.MULTIPLY,value:"0.5",priority:50}))}]);
+    } else {
+      if(slows.length) await actor.deleteEmbeddedDocuments("ActiveEffect",slows.map(e=>e.id));
+      affected.delete(uuid);
+    }
+  }
+}
+function currentCombat(scene) {
+  const combat=game.combat;
+  return combat?.started && (!combat.scene || combat.scene.id===scene.id) && combat.current?.combatantId ? combat : null;
+}
+function enqueue(row,target,key,contact=null,mover=null) {
+  if(!eligible(row,target)) return;
+  const visible=row.zone.preset!=="woodland" || sees(row.source,target,contact,mover);
+  if(!visible) return;
+  resolution=resolution.then(()=>trigger(row,target,key)).catch(warn);
+}
+async function trigger({source,effect,zone},target,key) {
+  if(!gm() || !live(effect,zone) || !target.parent.tokens.has(target.id) || canvas.scene?.id!==target.parent.id) return;
+  const who=creatureKey(target), history=effect.getFlag(ID,"ledger")??[];
+  if(history.filter(use=>use.key===key && use.who===who).length>=zone.limit) return;
+  if(zone.preset==="woodland" && !await askCaster(zone,source,target)) return;
+  if(!gm() || !live(effect,zone) || !source.parent.tokens.has(source.id) || !target.parent.tokens.has(target.id)) return;
+  const reservation={key,who,id:foundry.utils.randomID()};
+  // Retain preceding turns so a delayed end-turn hook cannot reopen a spent use.
+  const keys=new Set([key]);
+  for(let i=history.length-1;i>=0&&keys.size<4;i--) keys.add(history[i].key);
+  await effect.setFlag(ID,"ledger",[...history.filter(use=>keys.has(use.key)),reservation]);
+  if(!live(effect,zone)) return;
+  const resolved=await resolveActivity(zone,source,target);
+  if(!resolved && live(effect,zone)) await effect.setFlag(ID,"ledger",(effect.getFlag(ID,"ledger")??[]).filter(use=>use.id!==reservation.id));
+}
+function moved(token,movement) {
+  if(!gm() || token.parent.id!==canvas.scene?.id) return;
+  requestSync();
+  const combat=currentCombat(token.parent);
+  if(!combat) return;
+  const key=turnKey(combat,combat.current);
+  const points=[movement.origin,...(movement.passed?.waypoints??[])];
+  if(points.length===1 || points.at(-1).x!==movement.destination.x || points.at(-1).y!==movement.destination.y || points.at(-1).elevation!==movement.destination.elevation) points.push(movement.destination);
+  for(const row of sceneZones(token.parent)) {
+    const movingAura=row.source.id===token.id && row.zone.anchor==="follow";
+    if(!row.zone.events.includes(movingAura?"sweep":"enter"))continue;
+    const targets=movingAura?token.parent.tokens:[token];
+    for(const target of targets) {
+      if(!eligible(row,target)) continue;
+      const fixed=movingAura?body(target):center(row);
+      for(let i=1;i<points.length;i++) {
+        const point=points[i];
+        const hit=entry(body(token,points[i-1]),body(token,point),fixed,row.zone.radius,point.action==="blink" || point.action==="teleport" || point.teleport===true);
+        if(hit) enqueue(row,target,key,hit,token);
+      }
+    }
+  }
+}
+function turnChanged(combat,previous,current) {
+  if(!gm() || !previous?.combatantId || !previous.round || !combat.started ||
+    (current.round<previous.round || (current.round===previous.round && current.turn<=previous.turn))) return;
+  const target=combat.combatants.get(previous.combatantId)?.token;
+  if(!target || target.parent.id!==canvas.scene?.id) return;
+  for(const row of sceneZones(target.parent)) if(row.zone.events.includes("end") && within(center(row),body(target),row.zone.radius)) enqueue(row,target,turnKey(combat,previous));
+}
+async function expire() {
+  if(!gm()) return;
+  const actors=new Set(game.actors.contents);
+  for(const scene of game.scenes) for(const t of scene.tokens) if(!t.actorLink && t.actor) actors.add(t.actor);
+  for(const actor of actors) for(const effect of actor.effects) {
+    const z=effect.getFlag(ID,"zone");
+    if(z?.expires!=null && z.expires<=game.time.worldTime) await effect.delete();
+  }
+  requestSync();
+}
+Hooks.once("init",()=>setupInterface(requestSync));
+Hooks.once("ready",()=>{
+  installCastHooks();
+  game.modules.get(ID).api={configure};
+  Hooks.on("moveToken",moved);
+  Hooks.on("combatTurnChange",turnChanged);
+  for(const hook of ["canvasReady","createToken","deleteToken","userConnected","updateCombat"]) Hooks.on(hook,requestSync);
+  for(const hook of ["createActiveEffect","updateActiveEffect","deleteActiveEffect"]) Hooks.on(hook,e=>{
+    if(e.getFlag(ID,"zone") || e.getFlag(ID,"slow")) requestSync();
+  });
+  Hooks.on("updateWorldTime",()=>expire().catch(warn));
+  Hooks.on("userConnected",()=>{rememberMarkers();requestSync();});
+  rememberMarkers();expire().catch(warn);requestSync();
+});
