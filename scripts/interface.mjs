@@ -8,6 +8,12 @@ export function setupInterface(onChange) {
   for (const [key, preset] of Object.entries(PRESETS)) game.settings.register(ID,key,{
     name: `自動結算 · ${preset.name}（2024）`, scope:"world", config:true, type:Boolean, default:true, onChange
   });
+  game.settings.register(ID, "woodlandSaveController", {
+    name: "咒喚林地精群｜豁免詢問對象",
+    hint: "選擇由誰決定是否要求目標豁免。玩家模式下，若施法角色的擁有者都不在線，由 DM 決定。",
+    scope: "world", config: true, restricted: true, type: String,
+    choices: {gm: "DM 控管", player: "玩家選擇"}, default: "gm"
+  });
   Hooks.on("getHeaderControlsApplicationV2",(sheet,controls)=>{
     if (!game.user.isGM || sheet.document?.documentName!=="Item" || !sheet.document.system.activities) return;
     controls.push({action:"configureSpellZone",label:"持續範圍設定",icon:"fa-solid fa-circle-nodes",onClick:()=>configure(sheet.document)});
@@ -83,9 +89,13 @@ export async function castChoices(config, source) {
   }
   return result;
 }
-export async function askCaster(zone,source,target) {
-  const caster=game.users.get(zone.userId);
-  const player=caster?.active && source.actor.testUserPermission(caster,"OWNER") ? caster :
-    game.users.find(u=>u.active && !u.isGM && source.actor.testUserPermission(u,"OWNER")) ?? game.user;
-  return (await dialog().query(player,"confirm",{window:{title:zone.name},content:`<p>${esc(source.name)} 要求 ${esc(target.name)} 進行感知豁免嗎？</p>`,defaultYes:false,rejectClose:false})) === true;
+export async function confirmWoodlandSave(zone,source,target) {
+  let recipient = game.users.activeGM;
+  if (game.settings.get(ID, "woodlandSaveController") === "player") {
+    const isPlayerOwner = user => user?.active && !user.isGM && source.actor.testUserPermission(user, "OWNER");
+    const caster = game.users.get(zone.userId);
+    recipient = isPlayerOwner(caster) ? caster : game.users.find(isPlayerOwner) ?? recipient;
+  }
+  if (!recipient) return false;
+  return (await dialog().query(recipient,"confirm",{window:{title:zone.name},content:`<p>${esc(source.name)} 要求 ${esc(target.name)} 進行感知豁免嗎？</p>`,defaultYes:false,rejectClose:false})) === true;
 }

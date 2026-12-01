@@ -1,6 +1,6 @@
 import { sees } from "./visibility.mjs";
 import { ID, body, creatureKey, entry, sourceBody, turnKey, within } from "./rules.mjs";
-import { askCaster, configure, setupInterface } from "./interface.mjs";
+import { confirmWoodlandSave, configure, setupInterface } from "./interface.mjs";
 import { installCastHooks, resolveActivity } from "./activities.mjs";
 
 const gm=()=>game.user?.isActiveGM;
@@ -91,7 +91,7 @@ async function trigger({source,effect,zone},target,key) {
   if(!gm() || !live(effect,zone) || !target.parent.tokens.has(target.id) || canvas.scene?.id!==target.parent.id) return;
   const who=creatureKey(target), history=effect.getFlag(ID,"ledger")??[];
   if(history.filter(use=>use.key===key && use.who===who).length>=zone.limit) return;
-  if(zone.preset==="woodland" && !await askCaster(zone,source,target)) return;
+  if(zone.preset==="woodland" && !await confirmWoodlandSave(zone,source,target)) return;
   if(!gm() || !live(effect,zone) || !source.parent.tokens.has(source.id) || !target.parent.tokens.has(target.id)) return;
   const reservation={key,who,id:foundry.utils.randomID()};
   // Retain preceding turns so a delayed end-turn hook cannot reopen a spent use.
