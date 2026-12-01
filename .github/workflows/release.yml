@@ -1,0 +1,39 @@
+name: Publish Foundry package
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - module.json
+      - .github/workflows/release.yml
+permissions:
+  contents: write
+concurrency: foundry-release
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate and package
+        run: |
+          set -euo pipefail
+          node --test tests/rules.test.mjs
+          for file in scripts/*.mjs; do node --check "$file"; done
+          jq -e '.id == "reusable-spell-zones" and (.version | test("^[0-9]+[.][0-9]+[.][0-9]+$"))' module.json
+          zip -q -r reusable-spell-zones.zip module.json README.md scripts
+          unzip -t reusable-spell-zones.zip
+          unzip -p reusable-spell-zones.zip module.json | cmp - module.json
+      - name: Publish version and verify public downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v$(jq -r .version module.json)"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" module.json reusable-spell-zones.zip --target "$GITHUB_SHA" --title "$tag · Reusable Spell Zones" --notes "持續範圍自動結算。安裝與操作見 README。"
+          fi
+          for asset in module.json reusable-spell-zones.zip; do
+            curl --fail --silent --show-error --location --retry 6 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$asset" -o "$RUNNER_TEMP/$asset"
+            cmp "$RUNNER_TEMP/$asset" "$asset"
+          done
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/module.json" | cmp - module.json
