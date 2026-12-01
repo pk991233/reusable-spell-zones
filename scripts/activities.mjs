@@ -98,7 +98,7 @@ export function installCastHooks(splitAttack=()=>false) {
   }
 }
 
-export function repeatItem(zone,source) {
+export function repeatItem(zone,source,targetCount=1) {
   const item=source.actor.items.get(zone.itemId);
   if(!item) return;
   const raw=item.toObject(), id=zone.repeat || foundry.utils.randomID();
@@ -117,7 +117,7 @@ export function repeatItem(zone,source) {
     if(part.types?.some(type=>["radiant","necrotic"].includes(type))) part.types=[zone.type];
   }
   Object.assign(a,{_id:id,activation:{type:"special",override:true},consumption:{spellSlot:false,targets:[],scaling:{allowed:false}},
-    uses:{spent:0,max:"",recovery:[]},duration:{units:"inst",override:true,concentration:false},target:targetData("creature","1"),
+    uses:{spent:0,max:"",recovery:[]},duration:{units:"inst",override:true,concentration:false},target:targetData("creature",String(targetCount)),
     range:{override:true,units:"any"},otherActivityId:"none"});
   raw._id=foundry.utils.randomID();
   raw.flags[ID]={internal:"repeat"};
@@ -128,28 +128,34 @@ export function repeatItem(zone,source) {
   if(raw.type==="spell" && zone.preset) raw.system.level=zone.level;
   return transient(raw,source.actor).system.activities.get(id);
 }
-export async function resolveActivity(zone,source,target) {
-  const activity=repeatItem(zone,source);
-  if(!activity) {ui.notifications.warn(`${zone.name}：找不到綁定的物品或活動。`);return false;}
+// Return only targets whose reservation may be released after an explicit cancellation.
+export async function resolveActivity(zone,source,targets) {
+  const activity=repeatItem(zone,source,targets.length);
+  if(!activity) {ui.notifications.warn(`${zone.name}：找不到綁定的物品或活動。`);return targets;}
   const usage={consume:false,concentration:{begin:false,end:false},create:{measuredTemplate:false},
     scaling:zone.preset?0:Math.max(0,zone.level-Number(source.actor.items.get(zone.itemId)?.system.level??0)),
-    spell:{slot:`spell${zone.level}`},targets:new Set([target.object]),
-    midiOptions:{targetUuids:[target.uuid],ignoreUserTargets:true,configureDialog:false,
+    spell:{slot:`spell${zone.level}`},targets:new Set(targets.map(t=>t.object)),
+    midiOptions:{targetUuids:targets.map(t=>t.uuid),ignoreUserTargets:true,configureDialog:false,
       workflowOptions:{targetConfirmation:"none",autoRollDamage:"always",fastForwardDamage:true,autoRollAttack:true,
         fastForwardAttack:true,noProvokeReaction:true,allowIncapacitated:true}}};
   if (game.modules.get("midi-qol")?.active && globalThis.MidiQOL?.completeActivityUse) {
     const result=await MidiQOL.completeActivityUse(activity,usage,{configure:false},{});
     // An indeterminate Midi timeout may already have applied damage. Keep that reservation.
-    return result?.aborted ? false : true;
+    return result?.aborted ? targets : [];
   }
   if (activity.save && activity.damage && activity.save.ability.size===1) {
     const ability=[...activity.save.ability][0], dc=activity.save.dc.value;
-    const rolls=await target.actor.rollSavingThrow({ability,target:dc},{configure:false},{data:{flavor:`${esc(zone.name)} · DC ${dc}`}});
-    if(!rolls?.length) return false;
-    const multiplier=rolls[0].total<dc?1:({none:0,half:0.5,full:1}[activity.damage.onSave]??1);
+    const cancelled=[],saves=[];
+    for(const target of targets) {
+      const rolls=await target.actor.rollSavingThrow({ability,target:dc},{configure:false},{data:{flavor:`${esc(zone.name)} · DC ${dc}`}});
+      if(!rolls?.length) cancelled.push(target);
+      else saves.push({target,multiplier:rolls[0].total<dc?1:({none:0,half:0.5,full:1}[activity.damage.onSave]??1)});
+    }
+    if(!saves.length) return cancelled;
     const damage=await activity.rollDamage({}, {configure:false}, {});
-    if(multiplier && damage?.length) await target.actor.applyDamage(damage.map(r=>({value:r.total,type:r.options.type,properties:new Set(r.options.properties??[])})),{multiplier});
-    return true;
+    for(const {target,multiplier} of saves) if(multiplier && damage?.length)
+      await target.actor.applyDamage(damage.map(r=>({value:r.total,type:r.options.type,properties:new Set(r.options.properties??[])})),{multiplier});
+    return cancelled;
   }
-  return !!await activity.use(usage,{configure:false},{});
+  return await activity.use(usage,{configure:false},{}) ? [] : targets;
 }

@@ -1,11 +1,73 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {confirmWoodlandSave,setupInterface} from "../scripts/interface.mjs";
-import {ID,entry,within,body,sourceBody,presetKey,turnKey,configFor,PRESETS} from "../scripts/rules.mjs";
+import {ID,entry,within,body,sourceBody,presetKey,turnKey,configFor,PRESETS,moveCovers} from "../scripts/rules.mjs";
 import {movementError,templatePoint} from "../scripts/templates.mjs";
 import {installZoneAttacks} from "../scripts/zone-attacks.mjs";
 import {inferDescription,planActivities} from "../scripts/description.mjs";
+import {destination} from "../scripts/movement-ui.mjs";
+import {resolveActivity} from "../scripts/activities.mjs";
 const point=(x,y=0,z=0)=>({x,y,z,rx:0,ry:0});
+test("path and endpoint modes include cylinder edges and the actual target footprint",()=>{
+  const a={...point(0),height:10},b={...a,x:30},r=5;
+  for(const target of [point(0),point(15),point(15,7,7)]) {
+    const footprint={...target,ry:2};
+    assert.ok(moveCovers(a,b,footprint,r,"path"));
+    assert.ok(!moveCovers(a,b,footprint,r,"end"));
+  }
+  for(const mode of ["path","end"]) {
+    assert.ok(moveCovers(a,b,point(35,0,10),r,mode));
+    assert.ok(!moveCovers(a,b,point(30,0,11),r,mode));
+    assert.ok(!moveCovers(a,b,point(30,6),r,mode));
+  }
+});
+test("edited distance stops on the chosen straight segment within the available movement",()=>{
+  const from={x:100,y:50,elevation:20};
+  assert.deepEqual(destination(from,{x:900,y:50},15,0.05),{x:400,y:50,elevation:20});
+  assert.deepEqual(destination(from,{x:100,y:50},5,0.05),from);
+  const backward=destination(from,{x:-100,y:-150},5,0.05);
+  assert.ok(Math.hypot(backward.x-from.x,backward.y-from.y)*0.05<=5);
+  assert.equal(backward.x-from.x,backward.y-from.y);
+});
+test("an explicit destination-only description enables the matching movement trigger",()=>{
+  const draft=inferDescription("將此區域移動最多 30 呎，只對終點目標判定。");
+  assert.equal(draft.fields.moveMode,"end");
+  assert.ok(draft.fields.events.includes("sweep"));
+  assert.equal(inferDescription(rainDescription).fields.moveMode,undefined);
+});
+test("one repeat workflow receives the planned targets, and the core fallback shares damage",async t=>{
+  const item={system:{level:3},toObject:()=>({type:"spell",flags:{},system:{activities:{save:{type:"save"}}}})};
+  const source={actor:{items:new Map([["item",item]])}};
+  const zone={name:"Test",itemId:"item",repeat:"save",level:3,dc:15};
+  const applied=[], targets=[5,20,null].map((total,i)=>({uuid:"token-"+i,object:{id:i},
+    actor:{rollSavingThrow:async()=>total===null?[]:[{total}],applyDamage:async(d,opts)=>applied.push([i,d[0].value,opts.multiplier])}}));
+  let activity,calls=0,damageRolls=0;
+  globalThis.CONFIG={Item:{documentClass:class{
+    constructor(raw) {
+      activity={...raw.system.activities.save,save:{ability:new Set(["dex"]),dc:{value:15}},
+        damage:{onSave:"half"},async rollDamage(){damageRolls++;return [{total:11,options:{type:"fire"}}];}};
+      this.system={activities:new Map([["save",activity]])};
+    }
+    prepareData(){} prepareFinalAttributes(){}
+  }}};
+  globalThis.foundry={utils:{randomID:()=>"new-item"}};
+  globalThis.game={modules:new Map([["midi-qol",{active:true}]])};
+  globalThis.MidiQOL={completeActivityUse:async(a,usage)=>{
+    calls++;
+    assert.equal(a.target.affects.count,"3");
+    assert.deepEqual(usage.midiOptions.targetUuids,targets.map(t=>t.uuid));
+    assert.deepEqual([...usage.targets],targets.map(t=>t.object));
+    assert.equal(usage.consume,false);
+    return {aborted:false};
+  }};
+  t.after(()=>{for(const k of ["CONFIG","foundry","game","MidiQOL"]) delete globalThis[k];});
+  assert.deepEqual(await resolveActivity(zone,source,targets),[]);
+  assert.equal(calls,1);
+  game.modules.get("midi-qol").active=false;
+  assert.deepEqual(await resolveActivity(zone,source,targets),[targets[2]]);
+  assert.deepEqual(applied,[[0,11,1],[1,11,0.5]]);
+  assert.equal(damageRolls,1);
+});
 const rainDescription=`施法時間：動作
 施法距離：120 呎
 持續時間：專注，最長 1 分鐘

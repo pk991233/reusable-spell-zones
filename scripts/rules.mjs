@@ -26,7 +26,7 @@ export function configFor(item) {
   const start = activities.find(a => a.consumption?.spellSlot && a.activation?.type === "action")
     ?? activities.find(a => a.activation?.type === "action") ?? activities[0];
   const template = key==="rain" ? {anchor:"template",height:40,placementRange:120,moveRange:60,
-    moveAction:true,includeSource:true,attackAdvantage:true,hitDice:"1d6",hitType:"necrotic"} : {};
+    moveMode:custom?.moveMode==="end"?"end":"path",moveAction:true,includeSource:true,attackAdvantage:true,hitDice:"1d6",hitType:"necrotic"} : {};
   return { preset: key, anchor: "follow", radius: PRESETS[key].radius, ...template,
     events: Object.keys(EVENTS).filter(event=>event!=="appear" || key==="rain"),
     limit: 1, start: start?.id, repeat: activities.find(a => a.save)?.id };
@@ -67,6 +67,11 @@ export function distanceSquared(a, b, radius=0) {
   return horizontal ** 2 + (a.z-b.z) ** 2;
 }
 export const within = (a,b,r) => distanceSquared(a,b,r) <= r*r + 1e-7;
+export function moveCovers(from,to,target,radius,mode="path") {
+  if(within(to,target,radius)) return true;
+  if(mode==="end") return false;
+  return within(from,target,radius) || !!entry(from,to,target,radius);
+}
 export function interpolate(a,b,t) {
   return { ...a, x:a.x+(b.x-a.x)*t, y:a.y+(b.y-a.y)*t, z:a.z+(b.z-a.z)*t };
 }

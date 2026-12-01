@@ -57,6 +57,7 @@ async function editConfiguration(item) {
     field("圓柱高度（0 為球形）",numberField("height",config.height)),
     field("初始施放距離（0 為不限）",numberField("placementRange",config.placementRange)),
     field("單次移動上限（0 為不限）",numberField("moveRange",config.moveRange)),
+    field("模板移動的預設判定",select("moveMode",[["path","沿路所有目標"],["end","只對終點目標"]],config.moveMode??"path")),
     field("限後續自己的回合，移動使用一個動作",toggle("moveAction",config.moveAction)),
     field("範圍也影響施放者",toggle("includeSource",config.includeSource??config.anchor!=="fixed")),
     field("區內攻擊加成適用於",select("attackKind",[["spell","施放者的法術攻擊"],["weapon","施放者的武器攻擊"],["all","施放者的所有攻擊"]],config.attackKind??"spell")),
@@ -87,7 +88,7 @@ async function editConfiguration(item) {
           if(!input || !String(input.text??"").trim()) return;
           const parsed=inferDescription(input.text), plan=planActivities(item,parsed,()=>foundry.utils.randomID());
           const chosenTrait=presetKey(item);
-          const draft={mode:"custom",radius:"",anchor:"",limit:1,height:0,placementRange:0,moveRange:0,
+          const draft={mode:"custom",radius:"",anchor:"",limit:1,height:0,placementRange:0,moveRange:0,moveMode:"path",
             includeSource:true,attackKind:"spell",attackAdvantage:false,hitDice:"",hitType:"necrotic",
             traits:["guardians","woodland"].includes(chosenTrait)?chosenTrait:"",
             overrideDuration:!!parsed.duration,durationValue:parsed.duration?.value??1,
@@ -129,7 +130,7 @@ async function editConfiguration(item) {
       });
     },ok:{label:"儲存"},rejectClose:false});
   if (!data) return;
-  if (data.mode!=="custom") return item.setFlag(ID,"config",{mode:data.mode});
+  if (data.mode!=="custom") return item.setFlag(ID,"config",{mode:data.mode,moveMode:data.moveMode==="end"?"end":"path"});
   const events=Object.keys(EVENTS).filter(k=>data[k]);
   if(!["follow","fixed","template"].includes(data.anchor) || !events.length) return;
   const updates={};
@@ -142,12 +143,12 @@ async function editConfiguration(item) {
     radius:Number(data.radius),limit:Number(data.limit),events,traits:data.traits??"",
     castDuration:data.overrideDuration?{value:String(data.durationValue),units:data.durationUnit,concentration:!!data.concentration}:null,
     height:Number(data.height),placementRange:Number(data.placementRange),includeSource:!!data.includeSource,
-    moveRange:Number(data.moveRange),moveAction:!!data.moveAction,attackKind:data.attackKind,
+    moveRange:Number(data.moveRange),moveMode:data.moveMode==="end"?"end":"path",moveAction:!!data.moveAction,attackKind:data.attackKind,
     attackAdvantage:!!data.attackAdvantage,hitDice:String(data.hitDice??"").trim(),hitType:data.hitType};
   await item.update(updates);
 }
 export function choosePoint(scene,elevation,source,config={}) {
-  ui.notifications.info("請在地圖點選範圍中心，按 Esc 取消。");
+  ui.notifications.info(config.pickMessage??"請在地圖點選範圍中心，按 Esc 取消。");
   return new Promise(resolve=>{
     const board=canvas.app.canvas ?? canvas.app.view;
     function finish(value) {

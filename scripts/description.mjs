@@ -77,6 +77,10 @@ export function inferDescription(input) {
   if(move) fields.moveRange=move;
   fields.moveAction=moving && /魔法動作|(?:採取|使用|消耗|花費)(?:一個|你的)?動作|(?:a|an|your) (?:magic )?action/i.test(movingClause) && !/附贈動作|bonus action/i.test(movingClause);
   for(const [key,pattern] of Object.entries(outcomes)) if(pattern.test(text)) fields.events.push(key);
+  if(moving && /(?:只|僅)(?:對|在|判定)?(?:移動)?終點(?:的|內的)?(?:目標|生物)|(?:only creatures (?:at|in) (?:its|the) final (?:position|area)|at the destination only)/i.test(text)) {
+    fields.moveMode="end";
+    if(!fields.events.includes("sweep")) fields.events.push("sweep");
+  }
   const limit=text.match(/(?:每(?:個)?回合|同一回合)(?:[^。.!?\n]{0,28}?(?:僅|只|最多|至多|限)[^。.!?\n]{0,18}?)?\s*(\d+)\s*次|(?:once|twice) (?:per|on (?:a|each)) turn|(\d+) times? per turn/i);
   if(limit) fields.limit=Number(limit[1]??limit[2]??(/twice/i.test(limit[0])?2:1));
   const unsupportedShape=/錐形|立方體|正方體|cube\b|cone\b|\bline of\b/i.test(text);

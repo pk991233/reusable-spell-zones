@@ -14,7 +14,7 @@ export function templateRow(template) {
   return {effect,zone,source,template};
 }
 
-const position=doc=>({x:doc.x,y:doc.y,elevation:doc.elevation});
+export const position=doc=>({x:doc.x,y:doc.y,elevation:doc.elevation});
 const samePosition=(a,b)=>a.x===b.x && a.y===b.y && a.elevation===b.elevation;
 export function movementError(zone, from, to, combat, previousTurn, actionUsed) {
   if(zone.moveRange>0 && Math.hypot(to.x-from.x,to.y-from.y,to.z-from.z)>zone.moveRange+1e-6)
@@ -25,6 +25,12 @@ export function movementError(zone, from, to, combat, previousTurn, actionUsed) 
   if(cast?.combatId===combat.id && (combat.round<cast.round || (combat.round===cast.round && combat.turn<=cast.turn)))
     return "從施放後的下一個自己的回合起，才能移動模板。";
   if(previousTurn===turnKey(combat,combat.current) || actionUsed) return "本回合已使用動作。";
+}
+export function moveError(template,row,from,to,combat) {
+  const {zone,source}=row;
+  const used=game.modules.get("midi-qol")?.active && source.actor.getFlag("midi-qol","actions")?.action;
+  return movementError(zone,templatePoint(template,zone,from),templatePoint(template,zone,to),combat,
+    template.getFlag(ID,"moveTurn"),used);
 }
 
 export function installTemplateHooks({live,currentCombat,appeared,swept,warn}) {
@@ -43,12 +49,6 @@ export function installTemplateHooks({live,currentCombat,appeared,swept,warn}) {
       flags:{[ID]:{effect:effect.uuid}}}],{keepId:true});
     if(effect.parent.effects.has(effect.id)) await effect.setFlag(ID,"templateCreated",true);
   }
-  function check(template,row,from,to) {
-    const {zone,source}=row, combat=currentCombat(template.parent);
-    const used=game.modules.get("midi-qol")?.active && source.actor.getFlag("midi-qol","actions")?.action;
-    return movementError(zone,templatePoint(template,zone,from),templatePoint(template,zone,to),combat,
-      template.getFlag(ID,"moveTurn"),used);
-  }
   Hooks.on("preUpdateMeasuredTemplate",(template,change,options)=>{
     if(!template.getFlag(ID,"effect")) return;
     const row=templateRow(template);
@@ -62,11 +62,15 @@ export function installTemplateHooks({live,currentCombat,appeared,swept,warn}) {
     const from=position(template),to={...from};
     for(const key of Object.keys(from)) if(key in change) {to[key]=change[key];delete change[key];}
     if(samePosition(from,to)) return;
-    const error=check(template,row,from,to);
+    const combat=currentCombat(template.parent),turn=combat?turnKey(combat,combat.current):null;
+    const revision=template.getFlag(ID,"moveRevision")??0, plan=options.zonePlan;
+    if(plan && (!plan.from || plan.turn!==turn || plan.revision!==revision || !samePosition(plan.from,from))) {
+      ui.notifications.warn("模板或回合已變更，請重新選擇移動。");return false;
+    }
+    const error=moveError(template,row,from,to,combat);
     if(error || !game.users.activeGM) {ui.notifications.warn(error??"需要一位 GM 在線。");return false;}
-    const combat=currentCombat(template.parent);
-    foundry.utils.setProperty(change,`flags.${ID}.moveRequest`,{id:foundry.utils.randomID(),from,to,
-      turn:combat?turnKey(combat,combat.current):null});
+    foundry.utils.setProperty(change,`flags.${ID}.moveRequest`,{id:foundry.utils.randomID(),from,to,turn,revision,
+      mode:plan?.mode??row.zone.moveMode??"path",selection:plan?.selection??null});
   });
   Hooks.on("updateMeasuredTemplate",(template,change,options,userId)=>{
     const request=foundry.utils.getProperty(change,`flags.${ID}.moveRequest`);
@@ -76,13 +80,16 @@ export function installTemplateHooks({live,currentCombat,appeared,swept,warn}) {
       if(!row || !live(row.effect,row.zone) || !user || !(user.isGM || template.testUserPermission(user,"OWNER"))) return;
       const {from,to}=request, combat=currentCombat(template.parent);
       if(!to || !from || ![to.x,to.y,to.elevation].every(Number.isFinite) || !samePosition(from,template) ||
+        request.revision!==(template.getFlag(ID,"moveRevision")??0) || !["path","end"].includes(request.mode) ||
+        (request.selection!=null && !Array.isArray(request.selection)) ||
         request.turn!==(combat?turnKey(combat,combat.current):null)) return;
-      const error=check(template,row,from,to);
+      const error=moveError(template,row,from,to,combat);
       if(error) return ui.notifications.warn(error);
       const moveTurn=combat && row.zone.moveAction ? request.turn : null;
-      await template.update({...position(to),[`flags.${ID}.moveTurn`]:moveTurn},{zoneMove:true});
+      await template.update({...position(to),[`flags.${ID}.moveTurn`]:moveTurn,
+        [`flags.${ID}.moveRevision`]:request.revision+1,[`flags.${ID}.-=moveRequest`]:null},{zoneMove:true});
       if(combat && canvas.scene?.id===template.parent.id) swept(row,templatePoint(template,row.zone,from),
-        templatePoint(template,row.zone,to),request.turn);
+        templatePoint(template,row.zone,to),request.turn,request.mode,request.selection && new Set(request.selection));
       if(moveTurn && game.modules.get("midi-qol")?.active) await row.source.actor.setFlag("midi-qol","actions.action",true);
     });
   });
