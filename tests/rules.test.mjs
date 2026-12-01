@@ -4,7 +4,70 @@ import {confirmWoodlandSave,setupInterface} from "../scripts/interface.mjs";
 import {ID,entry,within,body,sourceBody,presetKey,turnKey,configFor,PRESETS} from "../scripts/rules.mjs";
 import {movementError,templatePoint} from "../scripts/templates.mjs";
 import {installZoneAttacks} from "../scripts/zone-attacks.mjs";
+import {inferDescription,planActivities} from "../scripts/description.mjs";
 const point=(x,y=0,z=0)=>({x,y,z,rx:0,ry:0});
+const rainDescription=`施法時間：動作
+施法距離：120 呎
+持續時間：專注，最長 1 分鐘
+以射程內一點為中心、半徑 20 呎、高 40 呎的圓柱。後續回合採取一個魔法動作，使該圓柱形區域移動最多 60 呎。
+區域出現時，其中的每個生物都須進行一次敏捷豁免。豁免失敗時受到 3d8 火焰傷害，成功時傷害減半。當區域移動至某個生物所占據的空間，或該生物進入區域或在其中結束自己的回合時，它也須進行這項豁免。每個生物每回合只進行這項豁免一次。
+你對圓柱形區域內的生物進行法術攻擊擲骰時具有優勢。若命中，目標額外受到 1d6 黯蝕傷害。
+法術位每高於 3 環一環，火焰傷害增加 1d8。`;
+test("Chinese description separates radius, duration, save, attack rider and upcasting",()=>{
+  const {fields:f,duration,effect}=inferDescription(rainDescription);
+  assert.deepEqual([f.anchor,f.radius,f.height,f.placementRange,f.moveRange],["template",20,40,120,60]);
+  assert.deepEqual(new Set(f.events),new Set(["appear","end","enter","sweep"]));
+  assert.ok(f.moveAction && f.attackAdvantage);
+  assert.deepEqual([f.limit,f.hitDice,f.hitType],[1,"1d6","necrotic"]);
+  assert.deepEqual(duration,{value:"1",units:"minute",concentration:true});
+  assert.equal(effect.ability,"dex");
+  assert.equal(effect.onSave,"half");
+  assert.deepEqual(effect.damage,{number:3,denomination:8,type:"fire",scaling:{mode:"whole",number:1}});
+});
+test("English and Chinese follow and fixed areas use only the stated triggers",()=>{
+  const aura=inferDescription("A 15-foot Emanation around you moves with you. When a creature enters the area or ends its turn there it makes a Wisdom saving throw, once per turn.");
+  assert.deepEqual([aura.fields.anchor,aura.fields.radius,aura.effect.ability],["follow",15,"wis"]);
+  assert.deepEqual(aura.fields.events,["enter","end"]);
+  const frost=inferDescription("以射程內一點為中心，半徑十五呎。當生物進入區域時，擲 [[/save ability=con dc=15]]。失敗受到 [[/damage 2d6 type=cold]]。每回合最多兩次。");
+  assert.deepEqual([frost.fields.anchor,frost.fields.radius,frost.fields.limit],["fixed",15,2]);
+  assert.deepEqual(frost.fields.events,["enter"]);
+  assert.equal(frost.effect.dc,15);
+  assert.equal(frost.effect.ability,"con");
+  assert.equal(frost.effect.damage.type,"cold");
+});
+test("incomplete or unsupported descriptions leave decisions open",()=>{
+  const empty=inferDescription("施法距離：120 呎。");
+  assert.equal(empty.fields.radius,undefined);
+  assert.equal(empty.fields.anchor,undefined);
+  assert.deepEqual(empty.fields.events,[]);
+  const complex=inferDescription("在回合開始時，目標進行敏捷豁免，受到 2d8 火焰傷害與 1d6 寒冷傷害。");
+  assert.equal(complex.incomplete,true);
+  assert.equal(complex.effect.damage,null);
+  assert.deepEqual(complex.fields.events,[]);
+  assert.ok(complex.notes.some(n=>n.includes("回合開始")));
+  const instant=inferDescription("An instantaneous 15-foot cone.");
+  assert.equal(instant.fields.radius,undefined);
+  assert.ok(instant.notes.length);
+});
+test("activities are proposed without writing, then reused after creation",()=>{
+  const parsed=inferDescription(rainDescription);
+  let count=0;
+  const nextId=()=>String(++count);
+  const item={type:"spell",system:{activities:{contents:[]}}};
+  const first=planActivities(item,parsed,nextId);
+  assert.deepEqual(item.system.activities.contents,[]);
+  assert.deepEqual([first.start,first.repeat],["1","2"]);
+  const [cast,save]=first.proposed;
+  assert.ok(cast.consumption.spellSlot);
+  assert.equal(save.consumption.spellSlot,false);
+  assert.deepEqual(save.save.ability,["dex"]);
+  item.system.activities.contents=[{...cast,id:cast._id},{...save,id:save._id,save:{ability:new Set(["dex"])},damage:{parts:[{types:new Set(["fire"])}]}}];
+  assert.deepEqual(planActivities(item,parsed,nextId),{start:"1",repeat:"2",proposed:[]});
+  item.system.activities.contents.push({...item.system.activities.contents[1],id:"alternative"});
+  assert.equal(planActivities(item,parsed,nextId).repeat,"");
+  item.system.activities.contents=[];
+  assert.equal(planActivities(item,inferDescription("敏捷豁免，2d6 火焰傷害加 1d4 寒冷傷害。"),nextId).repeat,"");
+});
 test("an outside-to-outside drag enters a stationary or moving aura",()=>{
   assert.ok(Math.abs(entry(point(-30),point(30),point(0),10).x+10)<0.001);
   assert.equal(entry(point(-30),point(30),point(0),10,true),null);

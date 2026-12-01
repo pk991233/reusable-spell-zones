@@ -41,7 +41,7 @@ function sceneZones(scene) {
 const center=({source,zone,template})=>template?templatePoint(template,zone):zone.anchor==="fixed"?zone.point:sourceBody(zone,source);
 function eligible({source,zone},target) {
   return !!target?.actor && ["npc","character","vehicle","group"].includes(target.actor.type) &&
-    ((zone.anchor==="template" && zone.includeSource) || creatureKey(target)!==creatureKey(source)) && !zone.exempt?.includes(creatureKey(target));
+    ((zone.anchor!=="follow" && zone.includeSource) || creatureKey(target)!==creatureKey(source)) && !zone.exempt?.includes(creatureKey(target));
 }
 function requestSync() {
   if(!gm() || !game.ready || !canvas.scene) return;
@@ -64,7 +64,7 @@ async function syncSpeeds() {
   const scene=canvas.scene;
   if(!scene) return;
   const wanted=new Map();
-  const zones=sceneZones(scene).filter(row=>row.zone.preset==="guardians");
+  const zones=sceneZones(scene).filter(({zone})=>(zone.preset??zone.traits)==="guardians");
   for(const t of scene.tokens) {
     if(zones.some(row=>eligible(row,t) && within(center(row),body(t),row.zone.radius))) wanted.set(t.actor.uuid,t.actor);
   }
@@ -89,7 +89,7 @@ function currentCombat(scene) {
 }
 function enqueue(row,target,key,contact=null,mover=null) {
   if(!eligible(row,target)) return;
-  const visible=row.zone.preset!=="woodland" || sees(row.source,target,contact,mover);
+  const visible=(row.zone.preset??row.zone.traits)!=="woodland" || sees(row.source,target,contact,mover);
   if(!visible) return;
   resolution=resolution.then(()=>trigger(row,target,key)).catch(warn);
 }
@@ -98,7 +98,7 @@ async function trigger({source,effect,zone,template},target,key) {
     !target.parent.tokens.has(target.id) || canvas.scene?.id!==target.parent.id) return;
   const who=creatureKey(target), history=effect.getFlag(ID,"ledger")??[];
   if(history.filter(use=>use.key===key && use.who===who).length>=zone.limit) return;
-  if(zone.preset==="woodland" && !await confirmWoodlandSave(zone,source,target)) return;
+  if((zone.preset??zone.traits)==="woodland" && !await confirmWoodlandSave(zone,source,target)) return;
   if(!gm() || !live(effect,zone) || (!template && !source.parent.tokens.has(source.id)) || !target.parent.tokens.has(target.id)) return;
   const reservation={key,who,id:foundry.utils.randomID()};
   // Retain preceding turns so a delayed end-turn hook cannot reopen a spent use.

@@ -46,7 +46,7 @@ export function body(token, at = token) {
 }
 export function sourceBody(zone, token, at = token) {
   const shape = body(token, at);
-  if (!PRESETS[zone.preset] || zone.anchor !== "follow") return shape;
+  if (!PRESETS[zone.preset??zone.traits] || zone.anchor !== "follow") return shape;
   // dnd5e expands an emanation's circular template by half the caster's larger dimension.
   const size = Math.max(at.width ?? token.width, at.height ?? token.height);
   const sourceRadius = size * token.parent.grid.distance * feetPerUnit(token.parent) / 2;

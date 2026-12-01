@@ -34,14 +34,20 @@ async function begin(activity,usage,dialog,message,config) {
   const durationData={value:duration.value,units:duration.units,concentration:activity.duration.concentration,override:true};
   const minutes=PRESETS[config.preset]?.minutes ?? 10;
   if (config.preset) Object.assign(durationData,{value:String(minutes),units:"minute",concentration:true});
+  else if(config.castDuration) Object.assign(durationData,config.castDuration);
   const carrier={...start,type:"utility",target:targetData("self"),duration:durationData,effects:[],roll:{prompt:false,formula:""},otherActivityId:"none"};
   raw.system.activities={[activity.id]:carrier};
   raw.effects=[];
-  if(config.preset && !raw.system.properties?.includes("concentration")) raw.system.properties=[...(raw.system.properties??[]),"concentration"];
+  if(config.preset || config.castDuration) {
+    const properties=new Set(raw.system.properties??[]);
+    if(durationData.concentration) properties.add("concentration");
+    else properties.delete("concentration");
+    raw.system.properties=[...properties];
+  }
   const clone=transient(raw,original.actor);
   const repeat=original.system.activities.get(config.repeat);
   const dc=Number(repeat?.save?.dc?.value ?? activity.save?.dc?.value ?? original.actor.system.abilities?.[activity.spellcastingAbility]?.dc ?? original.actor.system.attributes.spell?.dc);
-  const context={source,original,choices,config,dc,seconds:config.preset?minutes*60:durationSeconds(activity.duration)};
+  const context={source,original,choices,config,dc,seconds:durationSeconds(config.preset || config.castDuration ? durationData : activity.duration)};
   pending.set(castId,context);
   try {
     const result=await clone.system.activities.get(activity.id).use({...usage,create:{measuredTemplate:false},subsequentActions:false},dialog,message);
@@ -107,6 +113,9 @@ export function repeatItem(zone,source) {
     raw.effects=[];
   }
   if(a.save && Number.isFinite(zone.dc)) a.save.dc={calculation:"",formula:String(zone.dc)};
+  if(zone.traits==="guardians" && zone.type) for(const part of a.damage?.parts??[]) {
+    if(part.types?.some(type=>["radiant","necrotic"].includes(type))) part.types=[zone.type];
+  }
   Object.assign(a,{_id:id,activation:{type:"special",override:true},consumption:{spellSlot:false,targets:[],scaling:{allowed:false}},
     uses:{spent:0,max:"",recovery:[]},duration:{units:"inst",override:true,concentration:false},target:targetData("creature","1"),
     range:{override:true,units:"any"},otherActivityId:"none"});
