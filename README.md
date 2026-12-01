@@ -1,5 +1,7 @@
 # 持續範圍自動結算 · Reusable Spell Zones
 
+## 純AI打造
+
 Foundry VTT 13 的 dnd5e 模組。在物品上設定一次，之後施放時由模組建立範圍、追蹤 Token 移動與結束回合，並交給 Midi-QOL 的工作流程處理目標、豁免與傷害。
 
 ## 安裝
