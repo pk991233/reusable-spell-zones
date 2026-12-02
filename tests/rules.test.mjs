@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {confirmWoodlandSave,setupInterface} from "../scripts/interface.mjs";
 import {ID,entry,within,body,sourceBody,presetKey,turnKey,configFor,PRESETS,moveCovers} from "../scripts/rules.mjs";
-import {movementError,templatePoint} from "../scripts/templates.mjs";
+import {installTemplateHooks,movementError,templatePoint} from "../scripts/templates.mjs";
 import {installZoneAttacks} from "../scripts/zone-attacks.mjs";
 import {inferDescription,planActivities} from "../scripts/description.mjs";
 import {destination} from "../scripts/movement-ui.mjs";
@@ -61,12 +61,15 @@ test("only the latest placement remains active, with matching metric radius and 
 });
 test("path and endpoint modes include cylinder edges and the actual target footprint",()=>{
   const a={...point(0),height:10},b={...a,x:30},r=5;
-  for(const target of [point(0),point(15),point(15,7,7)]) {
+  for(const target of [point(15),point(15,7,7)]) {
     const footprint={...target,ry:2};
     assert.ok(moveCovers(a,b,footprint,r,"path"));
     assert.ok(!moveCovers(a,b,footprint,r,"end"));
   }
   for(const mode of ["path","end"]) {
+    assert.ok(!moveCovers(a,b,point(0),r,mode));
+    assert.ok(!moveCovers(a,b,{...point(-8,0,10),rx:3},r,mode));
+    assert.ok(moveCovers(a,{...a,x:3},point(1),r,mode));
     assert.ok(moveCovers(a,b,point(35,0,10),r,mode));
     assert.ok(!moveCovers(a,b,point(30,0,11),r,mode));
     assert.ok(!moveCovers(a,b,point(30,6),r,mode));
@@ -244,19 +247,65 @@ test("cylinder tests include the base, roof, horizontal sweep and vertical entry
   assert.ok(Math.abs(p.z-10)<1e-8 && Math.abs(p.x-5)<1e-8 && Math.abs(p.y-10)<1e-8);
   assert.equal(p.height,40);
 });
-test("a template move checks 3D distance, caster turn and available action",()=>{
+test("a template move checks 3D distance, caster turn and cast turn",()=>{
   const state={combatantId:"caster",round:2,turn:0};
   const combat={id:"fight",...state,current:state,combatant:{token:{uuid:"token"}}};
   const zone={sourceUuid:"token",castTurn:{combatId:"fight",round:1,turn:0},moveAction:true,moveRange:60};
-  const move=(to,opts={})=>movementError({...zone,...opts.zone},point(0),to,opts.combat??combat,opts.previous,opts.used);
+  const move=(to,opts={})=>movementError({...zone,...opts.zone},point(0),to,opts.combat??combat);
   assert.equal(move(point(60)),undefined);
   assert.ok(move(point(60,0,1)));
   assert.ok(move(point(5),{combat:{...combat,round:1}}));
   assert.ok(move(point(5),{combat:{...combat,combatant:{token:{uuid:"other"}}}}));
-  assert.ok(move(point(5),{used:true}));
-  assert.ok(move(point(5),{previous:turnKey(combat,state)}));
-  assert.equal(move(point(5),{zone:{moveAction:false},used:true}),undefined);
+  assert.equal(move(point(5),{zone:{moveAction:false},combat:{...combat,round:1}}),undefined);
   assert.equal(move(point(100),{zone:{moveRange:0}}),undefined);
+});
+test("retries delivered as id-only changes confirm on the mover and recheck the turn",async t=>{
+  const hooks=new Map(), prompts=[], applied=[], sweeps=[];
+  const user={id:"player",active:true}, state={round:2,combatantId:"Caster",turn:0};
+  const combat={id:"fight",...state,current:state,combatant:{token:{uuid:"source"}}};
+  const scene={id:"map",grid:{size:100,distance:5},templates:new Map()};
+  const zone={sourceUuid:"source",sourceScene:scene.id,templateId:"area",moveRange:60,moveAction:true};
+  const flags={effect:"effect",moveTurn:turnKey(combat,state)};
+  const template={id:"area",uuid:"template",parent:scene,x:0,y:0,elevation:0,
+    getFlag:(_,k)=>flags[k],unsetFlag:(_,k)=>delete flags[k],testUserPermission:u=>u===user,
+    update:changes=>applied.push(changes)};
+  scene.templates.set(template.id,template);
+  const docs={effect:{getFlag:()=>zone},source:{actor:{}}};
+  const globals={Hooks:{on:(name,fn)=>hooks.set(name,fn)},fromUuidSync:uuid=>docs[uuid],canvas:{scene},
+    game:{user:{isActiveGM:true},users:new Map([[user.id,user]]),modules:new Map(),actors:{contents:[]},scenes:[]},
+    foundry:{utils:{deepClone:structuredClone,getProperty:(obj,path)=>path.split(".").reduce((v,k)=>v?.[k],obj)},
+      applications:{api:{DialogV2:{query:u=>new Promise(resolve=>prompts.push({user:u,resolve}))}}}}};
+  for(const [key,value] of Object.entries(globals)){
+    const old=Object.getOwnPropertyDescriptor(globalThis,key);
+    t.after(()=>old?Object.defineProperty(globalThis,key,old):delete globalThis[key]);
+    globalThis[key]=value;
+  }
+  const errors=[];
+  installTemplateHooks({live:()=>true,currentCombat:()=>combat,swept:(...args)=>sweeps.push(args),warn:e=>errors.push(e)});
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  async function submit(id) {
+    flags.moveRequest={id,revision:0,turn:flags.moveTurn,mode:"path",from:{x:0,y:0,elevation:0},to:{x:80,y:0,elevation:0}};
+    hooks.get("updateMeasuredTemplate")(template,{flags:{[ID]:{moveRequest:{id}}}},{},user.id);
+    await tick();
+    const prompt=prompts.shift();
+    assert.equal(prompt?.user,user);
+    return prompt;
+  }
+  (await submit("cancel")).resolve(null);
+  await tick();
+  assert.equal(flags.moveRequest,undefined);
+  assert.equal(applied.length,0);
+  const stale=await submit("late");
+  state.round++;
+  stale.resolve(true);
+  await tick();
+  assert.equal(applied.length,0);
+  flags.moveTurn=turnKey(combat,state);
+  (await submit("retry")).resolve(true);
+  await tick();
+  assert.deepEqual(applied.map(move=>move.x),[80]);
+  assert.equal(sweeps.length,1);
+  assert.deepEqual(errors,[]);
 });
 test("attack bonuses respect the chosen attack type, caster, target and hit",async t=>{
   const hooks=new Map(), caster={uuid:"caster"};

@@ -21,7 +21,7 @@ export function templateRow(template) {
 
 export const position=doc=>({x:doc.x,y:doc.y,elevation:doc.elevation});
 const samePosition=(a,b)=>a.x===b.x && a.y===b.y && a.elevation===b.elevation;
-export function movementError(zone, from, to, combat, previousTurn, actionUsed) {
+export function movementError(zone, from, to, combat) {
   if(zone.moveRange>0 && Math.hypot(to.x-from.x,to.y-from.y,to.z-from.z)>zone.moveRange+1e-6)
     return `模板每次最多移動 ${zone.moveRange} 呎。`;
   if(!zone.moveAction || !combat) return;
@@ -29,17 +29,15 @@ export function movementError(zone, from, to, combat, previousTurn, actionUsed) 
   const cast=zone.castTurn;
   if(cast?.combatId===combat.id && (combat.round<cast.round || (combat.round===cast.round && combat.turn<=cast.turn)))
     return "從施放後的下一個自己的回合起，才能移動模板。";
-  if(previousTurn===turnKey(combat,combat.current) || actionUsed) return "本回合已使用動作。";
 }
 export function moveError(template,row,from,to,combat) {
-  const {zone,source}=row;
-  const used=game.modules.get("midi-qol")?.active && source.actor.getFlag("midi-qol","actions")?.action;
-  return movementError(zone,templatePoint(template,zone,from),templatePoint(template,zone,to),combat,
-    template.getFlag(ID,"moveTurn"),used);
+  const {zone}=row;
+  return movementError(zone,templatePoint(template,zone,from),templatePoint(template,zone,to),combat);
 }
 
 export function installTemplateHooks({live,currentCombat,appeared,swept,warn}) {
   let writes=Promise.resolve();
+  const pendingPrompts=new Set();
   const schedule=fn=>{if(game.user.isActiveGM) writes=writes.then(()=>game.user.isActiveGM && fn()).catch(warn);};
   async function ensure(effect) {
     const zone=effect.getFlag(ID,"zone");
@@ -77,26 +75,55 @@ export function installTemplateHooks({live,currentCombat,appeared,swept,warn}) {
     foundry.utils.setProperty(change,`flags.${ID}.moveRequest`,{id:foundry.utils.randomID(),from,to,turn,revision,
       mode:plan?.mode??row.zone.moveMode??"path",selection:plan?.selection??null});
   });
+  async function confirmSpentAction(template,request,user,row) {
+    const key=JSON.stringify([template.uuid,request.turn,request.revision,user.id]);
+    if(pendingPrompts.has(key)) return;
+    pendingPrompts.add(key);
+    try {
+      const approved=await foundry.applications.api.DialogV2.query(user,"confirm",{
+        window:{title:`移動模板 · ${row.zone.name}`},
+        content:"<p>施放者本回合已使用過動作，仍要移動這個模板並結算目標嗎？</p>",
+        yes:{label:"仍要移動"},no:{label:"取消移動",default:true},rejectClose:false
+      });
+      if(approved===true) schedule(()=>applyMove(template,request,user.id,true));
+      else schedule(()=>{
+        if(template.parent.templates.has(template.id) && template.getFlag(ID,"moveRequest")?.id===request.id)
+          return template.unsetFlag(ID,"moveRequest");
+      });
+    } finally {pendingPrompts.delete(key);}
+  }
+  async function applyMove(template,request,userId,approved=false) {
+    const row=templateRow(template), user=game.users.get(userId);
+    if(!row || !template.parent.templates.has(template.id) || !live(row.effect,row.zone) || !user?.active ||
+      !(user.isGM || template.testUserPermission(user,"OWNER"))) return;
+    const {from,to}=request, combat=currentCombat(template.parent);
+    if(!to || !from || ![to.x,to.y,to.elevation].every(Number.isFinite) || !samePosition(from,template) ||
+      request.revision!==(template.getFlag(ID,"moveRevision")??0) || !["path","end"].includes(request.mode) ||
+      (request.selection!=null && !Array.isArray(request.selection)) ||
+      request.turn!==(combat?turnKey(combat,combat.current):null)) return;
+    const error=moveError(template,row,from,to,combat);
+    if(error) return ui.notifications.warn(error);
+    const moveTurn=combat && row.zone.moveAction ? request.turn : null;
+    const midi=game.modules.get("midi-qol")?.active;
+    const midiSpent=moveTurn && midi && row.source.actor.getFlag("midi-qol","actions")?.action;
+    if(moveTurn && !approved && (midiSpent || template.getFlag(ID,"moveTurn")===moveTurn)) {
+      // Keep other moves running while the initiating player or GM decides.
+      confirmSpentAction(template,request,user,row).catch(warn);
+      return;
+    }
+    await template.update({...position(to),[`flags.${ID}.moveTurn`]:moveTurn,
+      [`flags.${ID}.moveRevision`]:request.revision+1,[`flags.${ID}.-=moveRequest`]:null},{zoneMove:true});
+    if(combat && canvas.scene?.id===template.parent.id) swept(row,templatePoint(template,row.zone,from),
+      templatePoint(template,row.zone,to),request.turn,request.mode,request.selection && new Set(request.selection));
+    if(moveTurn && midi && !midiSpent) await row.source.actor.setFlag("midi-qol","actions.action",true);
+  }
   Hooks.on("updateMeasuredTemplate",(template,change,options,userId)=>{
-    const request=foundry.utils.getProperty(change,`flags.${ID}.moveRequest`);
-    if(!request || options.zoneMove) return;
-    schedule(async()=>{
-      const row=templateRow(template), user=game.users.get(userId);
-      if(!row || !live(row.effect,row.zone) || !user || !(user.isGM || template.testUserPermission(user,"OWNER"))) return;
-      const {from,to}=request, combat=currentCombat(template.parent);
-      if(!to || !from || ![to.x,to.y,to.elevation].every(Number.isFinite) || !samePosition(from,template) ||
-        request.revision!==(template.getFlag(ID,"moveRevision")??0) || !["path","end"].includes(request.mode) ||
-        (request.selection!=null && !Array.isArray(request.selection)) ||
-        request.turn!==(combat?turnKey(combat,combat.current):null)) return;
-      const error=moveError(template,row,from,to,combat);
-      if(error) return ui.notifications.warn(error);
-      const moveTurn=combat && row.zone.moveAction ? request.turn : null;
-      await template.update({...position(to),[`flags.${ID}.moveTurn`]:moveTurn,
-        [`flags.${ID}.moveRevision`]:request.revision+1,[`flags.${ID}.-=moveRequest`]:null},{zoneMove:true});
-      if(combat && canvas.scene?.id===template.parent.id) swept(row,templatePoint(template,row.zone,from),
-        templatePoint(template,row.zone,to),request.turn,request.mode,request.selection && new Set(request.selection));
-      if(moveTurn && game.modules.get("midi-qol")?.active) await row.source.actor.setFlag("midi-qol","actions.action",true);
-    });
+    if(options.zoneMove || !game.user.isActiveGM) return;
+    const id=foundry.utils.getProperty(change,`flags.${ID}.moveRequest.id`);
+    if(!id) return;
+    // Foundry can emit only the new id when the operator retries the same destination.
+    const request=foundry.utils.deepClone(template.getFlag(ID,"moveRequest"));
+    if(request?.id===id) schedule(()=>applyMove(template,request,userId));
   });
   Hooks.on("createMeasuredTemplate",template=>{
     if(!game.user.isActiveGM) return;

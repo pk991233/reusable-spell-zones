@@ -70,7 +70,7 @@ export const within = (a,b,r) => distanceSquared(a,b,r) <= r*r + 1e-7;
 export function moveCovers(from,to,target,radius,mode="path") {
   if(within(to,target,radius)) return true;
   if(mode==="end") return false;
-  return within(from,target,radius) || !!entry(from,to,target,radius);
+  return !!entry(from,to,target,radius);
 }
 export function interpolate(a,b,t) {
   return { ...a, x:a.x+(b.x-a.x)*t, y:a.y+(b.y-a.y)*t, z:a.z+(b.z-a.z)*t };
