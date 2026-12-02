@@ -75,6 +75,44 @@ test("path and endpoint modes include cylinder edges and the actual target footp
     assert.ok(!moveCovers(a,b,point(30,6),r,mode));
   }
 });
+test("movement waits for the original pointer to release and aims from the release event", {timeout:2000}, async t=>{
+  const board=new EventTarget(), scene={id:"map",grid:{size:100,distance:5}};
+  board.getBoundingClientRect=()=>({left:0,top:0,width:800,height:600});
+  const globals={window:board,canvas:{ready:true,scene,stage:{toLocal:p=>p},app:{canvas:board,screen:{width:800,height:600}}},
+    Hooks:{on:()=>1,off(){}},ui:{notifications:{info(){}}}};
+  for(const [key,value] of Object.entries(globals)){
+    const old=Object.getOwnPropertyDescriptor(globalThis,key);
+    t.after(()=>old?Object.defineProperty(globalThis,key,old):delete globalThis[key]);
+    globalThis[key]=value;
+  }
+  const from={x:100,y:50,elevation:0}, document={...from,updateSource(p){Object.assign(this,p);}};
+  const preview={document,renderFlags:{set(){}}};
+  const template={object:{controlIcon:{visible:true,getBounds:()=>({contains:x=>Math.abs(x-from.x)<10})}}};
+  const movement={template,from,preview,project:p=>destination(from,p,20,0.05)};
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  const pointer=(type,x,id=1)=>board.dispatchEvent(Object.assign(new Event(type,{cancelable:true}),
+    {clientX:x,clientY:50,pointerId:id,isPrimary:true,button:type==="pointermove"?-1:0}));
+  const choose=()=>choosePoint(scene,0,null,{radius:20},movement);
+  let resolved=false;
+  const first=choose().then(value=>{resolved=true;return value;});
+  await tick();
+  pointer("pointerup",300);                      // A toolbar click ending on the map.
+  pointer("pointerdown",101);pointer("pointerup",101); // A click on the original handle.
+  pointer("pointerdown",104);
+  pointer("pointermove",750);
+  assert.equal(document.x,500);
+  pointer("pointerup",220,2);
+  pointer("pointermove",180);
+  await tick();
+  assert.equal(resolved,false);
+  pointer("pointerup",300);
+  assert.deepEqual(await first,{...from,x:300});
+  assert.equal(document.x,300);
+  const cancelled=choose();
+  await tick();
+  pointer("pointerdown",260);pointer("pointercancel",260);pointer("pointerup",340);
+  assert.equal(await cancelled,null);
+});
 test("edited distance stops on the chosen straight segment within the available movement",()=>{
   const from={x:100,y:50,elevation:20};
   assert.deepEqual(destination(from,{x:900,y:50},15,0.05),{x:400,y:50,elevation:20});
