@@ -1,4 +1,5 @@
-import { ID, PRESETS, EVENTS, body, within, configFor, creatureKey, feetPerUnit, presetKey } from "./rules.mjs";
+import {choosePoint} from "./placement.mjs";
+import { ID, PRESETS, EVENTS, configFor, creatureKey, presetKey } from "./rules.mjs";
 import {inferDescription,plainDescription,planActivities} from "./description.mjs";
 
 export const esc = value => String(value ?? "").replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -146,34 +147,6 @@ async function editConfiguration(item) {
     moveRange:Number(data.moveRange),moveMode:data.moveMode==="end"?"end":"path",moveAction:!!data.moveAction,attackKind:data.attackKind,
     attackAdvantage:!!data.attackAdvantage,hitDice:String(data.hitDice??"").trim(),hitType:data.hitType};
   await item.update(updates);
-}
-export function choosePoint(scene,elevation,source,config={}) {
-  ui.notifications.info(config.pickMessage??"請在地圖點選範圍中心，按 Esc 取消。");
-  return new Promise(resolve=>{
-    const board=canvas.app.canvas ?? canvas.app.view;
-    function finish(value) {
-      board.removeEventListener("pointerdown",pick,true);
-      window.removeEventListener("keydown",cancel,true);
-      Hooks.off("canvasTearDown",hook);
-      resolve(value);
-    }
-    function cancel(e) { if(e.key==="Escape") {e.preventDefault();e.stopImmediatePropagation();finish(null);} }
-    function pick(e) {
-      if(e.button!==0) return;
-      e.preventDefault();e.stopImmediatePropagation();
-      const rect=board.getBoundingClientRect(), screen=canvas.app.screen;
-      const point=canvas.stage.toLocal({x:(e.clientX-rect.left)*screen.width/rect.width,y:(e.clientY-rect.top)*screen.height/rect.height});
-      const scale=scene.grid.distance * feetPerUnit(scene) / scene.grid.size;
-      const center={x:point.x*scale,y:point.y*scale,z:elevation*feetPerUnit(scene),rx:0,ry:0};
-      if(config.placementRange && !within(body(source),center,config.placementRange)) {
-        ui.notifications.warn(`請選擇距施放者 ${config.placementRange} 呎內的位置。`);return;
-      }
-      finish(center);
-    }
-    const hook=Hooks.once("canvasTearDown",()=>finish(null));
-    board.addEventListener("pointerdown",pick,true);
-    window.addEventListener("keydown",cancel,true);
-  });
 }
 export async function castChoices(config, source) {
   const result={exempt:[]};

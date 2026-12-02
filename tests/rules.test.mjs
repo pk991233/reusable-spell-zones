@@ -7,7 +7,58 @@ import {installZoneAttacks} from "../scripts/zone-attacks.mjs";
 import {inferDescription,planActivities} from "../scripts/description.mjs";
 import {destination} from "../scripts/movement-ui.mjs";
 import {resolveActivity} from "../scripts/activities.mjs";
+import {choosePoint} from "../scripts/placement.mjs";
 const point=(x,y=0,z=0)=>({x,y,z,rx:0,ry:0});
+test("only the latest placement remains active, with matching metric radius and position", {timeout:2000}, async t => {
+  const drawn=[], hooks=new Map(), board=new EventTarget();
+  board.getBoundingClientRect=()=>({left:20,top:30,width:400,height:300});
+  const scene={id:"metric",grid:{size:100,distance:1.5,units:"m"}};
+  class Preview {
+    constructor(doc){this.document=doc;this.renderFlags={set(){}};}
+    async draw(){drawn.push(this);}
+    destroy(){this.destroyed=true;}
+  }
+  class LocalDocument {
+    constructor(data){Object.assign(this,data);}
+    updateSource(point){Object.assign(this,point);}
+  }
+  const templates={constructor:{placeableClass:Preview},preview:{addChild:p=>p},getSnappedPoint:p=>p};
+  const globals={
+    canvas:{ready:true,scene,templates,mousePosition:{x:0,y:0},app:{canvas:board,screen:{width:800,height:600}},
+      stage:{toLocal:({x,y})=>({x:x/2,y:y/2})}},
+    window:new EventTarget(),CONFIG:{MeasuredTemplate:{documentClass:LocalDocument}},game:{user:{id:"player"}},
+    foundry:{utils:{randomID:()=>String(drawn.length)}},ui:{notifications:{info(){}}},
+    Hooks:{on:(name,fn)=>{hooks.set(name,fn);return fn;},off:(name,fn)=>{if(hooks.get(name)===fn)hooks.delete(name);}}
+  };
+  for(const [key,value] of Object.entries(globals)){
+    const old=Object.getOwnPropertyDescriptor(globalThis,key);
+    t.after(()=>old?Object.defineProperty(globalThis,key,old):delete globalThis[key]);
+    globalThis[key]=value;
+  }
+  const sheet={rendered:true,minimized:false,async minimize(){this.minimized=true;},async maximize(){this.minimized=false;}};
+  const pick=()=>choosePoint(scene,3,{actor:{sheet}},{radius:20,preset:"rain"});
+  const first=pick();
+  await new Promise(resolve=>setImmediate(resolve));
+  const second=pick();
+  assert.equal(await first,null);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(drawn[0].destroyed && sheet.minimized);
+  const preview=drawn[1];
+  assert.ok(Math.abs(preview.document.distance-6.096)<1e-9);
+  function pointer(type){board.dispatchEvent(Object.assign(new Event(type),{button:0,clientX:121,clientY:233,shiftKey:true}));}
+  pointer("pointermove");
+  assert.deepEqual([preview.document.x,preview.document.y],[101,203]);
+  pointer("pointerdown");
+  const center=await second;
+  assert.ok(Math.abs(center.x-101*1.5/100/0.3048)<1e-9 && Math.abs(center.z-3/0.3048)<1e-9);
+  assert.ok(preview.destroyed && !sheet.minimized && !hooks.size);
+  sheet.minimized=true;
+  const third=pick();
+  await new Promise(resolve=>setImmediate(resolve));
+  hooks.get("canvasTearDown")();
+  assert.equal(await third,null);
+  assert.ok(drawn[2].destroyed && sheet.minimized && !hooks.size);
+});
 test("path and endpoint modes include cylinder edges and the actual target footprint",()=>{
   const a={...point(0),height:10},b={...a,x:30},r=5;
   for(const target of [point(0),point(15),point(15,7,7)]) {

@@ -1,5 +1,6 @@
 import {ID,feetPerUnit,turnKey} from "./rules.mjs";
-import {choosePoint,esc} from "./interface.mjs";
+import {choosePoint} from "./placement.mjs";
+import {esc} from "./interface.mjs";
 import {position,templatePoint,moveError} from "./templates.mjs";
 
 const dialog=()=>foundry.applications.api.DialogV2;

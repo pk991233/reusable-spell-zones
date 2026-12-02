@@ -1,5 +1,10 @@
 import {ID, feetPerUnit, turnKey} from "./rules.mjs";
 
+export function circleAppearance(scene, zone) {
+  return {t:"circle", distance:zone.radius / feetPerUnit(scene),
+    fillColor:zone.preset==="rain" ? "#e45a22" : "#648abc"};
+}
+
 export function templatePoint(template, zone, at=template) {
   const scene=template.parent, unit=feetPerUnit(scene), scale=scene.grid.distance*unit/scene.grid.size;
   return {x:at.x*scale,y:at.y*scale,z:at.elevation*unit,rx:0,ry:0,height:zone.height??0};
@@ -43,9 +48,9 @@ export function installTemplateHooks({live,currentCombat,appeared,swept,warn}) {
     if(!scene || scene.templates.has(zone.templateId)) return;
     if(effect.getFlag(ID,"templateCreated")) return effect.delete();
     const unit=feetPerUnit(scene), scale=scene.grid.size/(scene.grid.distance*unit);
-    await scene.createEmbeddedDocuments("MeasuredTemplate",[{_id:zone.templateId,t:"circle",
+    await scene.createEmbeddedDocuments("MeasuredTemplate",[{_id:zone.templateId,...circleAppearance(scene, zone),
       x:Math.round(zone.point.x*scale),y:Math.round(zone.point.y*scale),elevation:zone.point.z/unit,
-      distance:zone.radius/unit,author:zone.userId,fillColor:zone.preset==="rain"?"#e45a22":"#648abc",
+      author:zone.userId,
       flags:{[ID]:{effect:effect.uuid}}}],{keepId:true});
     if(effect.parent.effects.has(effect.id)) await effect.setFlag(ID,"templateCreated",true);
   }
