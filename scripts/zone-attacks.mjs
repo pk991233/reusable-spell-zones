@@ -1,4 +1,5 @@
 import {ID,body,within} from "./rules.mjs";
+import {t} from "./i18n.mjs";
 
 export function installZoneAttacks(sceneZones,center) {
   if(!game.modules.get("midi-qol")?.active) return ()=>false;
@@ -20,7 +21,7 @@ export function installZoneAttacks(sceneZones,center) {
     }
     if(!byTarget.size) return;
     if([...byTarget.values()].every(hits=>hits.some(row=>row.zone.attackAdvantage)))
-      workflow.attackRollModifierTracker.advantage.add(ID,"持續範圍");
+      workflow.attackRollModifierTracker.advantage.add(ID,t("zone.AttackAdvantageSource"));
     attacks.set(workflow,{byTarget,included:new Set()});
   });
   const hitTargets=workflow=>new Set([...(workflow.hitTargets??[]),...(workflow.hitTargetsEC??[])]);

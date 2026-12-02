@@ -3,6 +3,7 @@ import {choosePoint,createPreview,movePreview,snapTemplatePoint} from "./placeme
 import {esc} from "./interface.mjs";
 import {position,templatePoint,templateRow,moveError} from "./templates.mjs";
 import {createMovementRuler} from "./movement-ruler.mjs";
+import {t, translationCredit} from "./i18n.mjs";
 
 const dialog=()=>foundry.applications.api.DialogV2;
 const display=n=>Number(n.toFixed(2));
@@ -51,11 +52,14 @@ export function movementDestination(from,point,feet,scale,free=false) {
 
 async function chooseTemplate(rows) {
   if(rows.length===1) return rows[0];
-  if(!rows.length) {ui.notifications.info("目前場景沒有可由你移動的持續範圍模板。");return;}
-  const choices=rows.map(({template,source,zone})=>
-    `<option value="${esc(template.id)}">${esc(zone.name)} · ${esc(source.name??source.actor.name)} （${template.x}, ${template.y}）</option>`);
-  const data=await dialog().input({window:{title:"選擇要移動的模板"},content:
-    `<label class="form-group">模板<select name="template">${choices.join("")}</select></label>`,ok:{label:"選擇目的地"},rejectClose:false});
+  if(!rows.length) {ui.notifications.info(t("move.NoTemplates"));return;}
+  const choices=rows.map(({template,source,zone})=>{
+    const label=t("move.TemplateOption",{zone:zone.name,source:source.name??source.actor.name,x:template.x,y:template.y});
+    return `<option value="${esc(template.id)}">${esc(label)}</option>`;
+  });
+  const data=await dialog().input({window:{title:t("move.ChooseTemplate")},content:
+    `<label class="form-group">${esc(t("move.Template"))}<select name="template">${choices.join("")}</select></label>`,
+    ok:{label:t("move.ChooseDestination")},rejectClose:false});
   return rows.find(row=>row.template.id===data?.template);
 }
 
@@ -85,7 +89,7 @@ function moveState(row,currentCombat) {
 
 async function moveTemplate({sceneZones,currentCombat,moveCandidates},drag) {
   const scene=canvas.scene;
-  if(!scene || !game.users.activeGM) return ui.notifications.warn("移動模板需要一位 GM 在線。");
+  if(!scene || !game.users.activeGM) return ui.notifications.warn(t("move.RequiresGM"));
   const rows=sceneZones(scene).filter(row=>row.template && (game.user.isGM ||
     (row.template.testUserPermission(game.user,"OWNER") && !row.template.hidden)));
   const row=drag?rows.find(r=>r.template===drag.template):await chooseTemplate(rows);
@@ -112,7 +116,7 @@ async function moveTemplate({sceneZones,currentCombat,moveCandidates},drag) {
       if(!pick) {
         ruler.show(points);
         pick=await choosePoint(scene,from.elevation,null,{radius:zone.radius,
-          pickMessage:"點選下一個位置，或拖曳後放開。Shift 自由定位，Esc 取消整次移動。"},
+          pickMessage:t("move.PickNext")},
           {template,from:last,preview,measure,continuing:points.length>1,
             project:(p,free)=>movementDestination(last,p,remaining,scale,free)});
       }
@@ -128,7 +132,7 @@ async function moveTemplate({sceneZones,currentCombat,moveCandidates},drag) {
         via:points.slice(1,-1).map(position),to:position(points.at(-1)),selection:plan.selection});
       return;
     }
-    if(!current()) ui.notifications.warn("模板或回合已變更，請重新選擇移動。");
+    if(!current()) ui.notifications.warn(t("move.Changed"));
   } finally {
     ruler.destroy();
     if(!preview.destroyed) preview.destroy({children:true});
@@ -140,17 +144,19 @@ async function reviewMove(row,{points,scale,turn,preview,ruler,budget,mode:initi
   const max=routeLength(points)*scale;
   const inputMax=Math.ceil(max*100-1e-9)/100;
   let route=points,listed=[];
-  const content=`<p>${esc(zone.name)} · 單次移動上限 ${zone.moveRange>0?zone.moveRange+" 呎":"不限"}${turn&&zone.moveAction?" · 使用一個動作":""}</p>
-    <label class="form-group">本次移動距離（呎）<input name="distance" type="number" min="0" step="any" max="${inputMax}" value="${inputMax}"></label>
-    <label class="form-group">本次判定模式<select name="mode"><option value="path">沿路所有目標</option><option value="end"${initialMode==="end"?" selected":""}>只對終點目標</option></select></label>
-    <fieldset><legend>本次結算目標</legend><div data-zone-list style="max-height:32vh;overflow:auto"></div></fieldset>
-    <p data-zone-distance role="status"></p>`;
+  const limit=zone.moveRange>0?t("move.DistanceFeet",{distance:zone.moveRange}):t("move.Unlimited");
+  const summary=t(turn&&zone.moveAction?"move.SummaryAction":"move.Summary",{name:zone.name,limit});
+  const content=`<p>${esc(summary)}</p>
+    <label class="form-group">${esc(t("move.Distance"))}<input name="distance" type="number" min="0" step="any" max="${inputMax}" value="${inputMax}"></label>
+    <label class="form-group">${esc(t("move.Mode"))}<select name="mode"><option value="path">${esc(t("move.Path"))}</option><option value="end"${initialMode==="end"?" selected":""}>${esc(t("move.End"))}</option></select></label>
+    <fieldset><legend>${esc(t("move.Targets"))}</legend><div data-zone-list style="max-height:32vh;overflow:auto"></div></fieldset>
+    <p data-zone-distance role="status"></p><small class="hint">${esc(translationCredit())}</small>`;
   let review;
   const destroyed=Hooks.on("destroyMeasuredTemplate",object=>{if(object===preview) review?.close();});
   try {
     const result=action=>(_event,button)=>({action,points:route,mode:button.form.elements.namedItem("mode").value,
       selection:listed.filter(t=>!excluded.has(t.id)).map(t=>t.id)});
-    return await dialog().wait({window:{title:"移動模板"},position:{width:450},content,rejectClose:false,
+    return await dialog().wait({window:{title:t("move.Title")},position:{width:450},content,rejectClose:false,
       render:(_event,app)=>{
         review=app;
         if(preview.destroyed) {app.close();return;}
@@ -163,7 +169,7 @@ async function reviewMove(row,{points,scale,turn,preview,ruler,budget,mode:initi
           movePreview(preview,route.at(-1));
           ruler.show(route);
           const actual=routeLength(route)*scale,remaining=budget-actual;
-          distance.setCustomValidity(valid && actual>0?"":"請輸入能讓模板抵達下一個位置、且在上限內的距離。");
+          distance.setCustomValidity(valid && actual>0?"":t("move.InvalidDistance"));
           listed=actual?moveCandidates(row,route.map(p=>templatePoint(template,zone,p)),turn,mode.value).filter(t=>game.user.isGM || (!t.hidden && t.object?.isVisible)):[];
           list.replaceChildren();
           for(const t of listed) {
@@ -172,15 +178,19 @@ async function reviewMove(row,{points,scale,turn,preview,ruler,budget,mode:initi
             check.addEventListener("change",()=>check.checked?excluded.delete(t.id):excluded.add(t.id));
             label.append(check,document.createTextNode(t.name));list.append(label);
           }
-          if(!listed.length) list.textContent=turn?"沒有符合觸發條件的目標。":"目前在戰鬥外，這次只移動模板。";
+          if(!listed.length) list.textContent=t(turn?"move.NoTargets":"move.OutsideCombat");
           const add=form.querySelector('button[data-action="waypoint"]');
           add.disabled=!valid || !actual || remaining<scale-1e-7;
-          status.textContent=`累計 ${display(actual)} 呎${Number.isFinite(budget)?`，剩餘 ${display(Math.max(0,remaining))} 呎`:"，移動距離不限"}。${add.disabled?"可在此停下。":"選擇「繼續移動」可指定下一個位置。"}`;
+          const distanceText=Number.isFinite(budget)
+            ? t("move.Remaining",{distance:display(actual),remaining:display(Math.max(0,remaining))})
+            : t("move.NoLimit",{distance:display(actual)});
+          const hint=add.disabled?t("move.StopHint"):t("move.ContinueHint",{button:t("move.Continue")});
+          status.textContent=`${distanceText} ${hint}`;
         }
         distance.addEventListener("input",refresh);mode.addEventListener("change",refresh);refresh();
       },
-      buttons:[{action:"stop",label:"停在這裡並確認移動",icon:"fa-solid fa-check",default:true,callback:result("stop")},
-        {action:"waypoint",label:"繼續移動",icon:"fa-solid fa-route",callback:result("waypoint")}]});
+      buttons:[{action:"stop",label:t("move.Stop"),icon:"fa-solid fa-check",default:true,callback:result("stop")},
+        {action:"waypoint",label:t("move.Continue"),icon:"fa-solid fa-route",callback:result("waypoint")}]});
   } finally {
     Hooks.off("destroyMeasuredTemplate",destroyed);
   }
@@ -196,7 +206,7 @@ export function installMoveControl(callbacks) {
   }
   Hooks.on("getSceneControlButtons",controls=>{
     if(!controls.templates) return;
-    controls.templates.tools.moveSpellZone={name:"moveSpellZone",title:"移動模板",icon:"fa-solid fa-arrows-up-down-left-right",
+    controls.templates.tools.moveSpellZone={name:"moveSpellZone",title:t("move.Title"),icon:"fa-solid fa-arrows-up-down-left-right",
       order:Object.keys(controls.templates.tools).length,button:true,onChange:()=>start()};
   });
   Hooks.once("ready",()=>installDragPlanner(callbacks.currentCombat,start));
@@ -244,7 +254,7 @@ function installDragPlanner(currentCombat,start) {
     if(endpoint.x===drag.state.from.x && endpoint.y===drag.state.from.y) return;
     drag.pick={endpoint,free:!!event.shiftKey};
     // Foundry removes its native preview synchronously after the drop handler.
-    queueMicrotask(()=>start(drag).catch(error=>{console.error(ID,error);ui.notifications.error("無法預覽模板移動。");}));
+    queueMicrotask(()=>start(drag).catch(error=>{console.error(ID,error);ui.notifications.error(t("move.PreviewFailed"));}));
   };
   proto._onDragLeftCancel=function(event) {
     end(this);

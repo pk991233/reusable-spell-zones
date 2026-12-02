@@ -1,9 +1,16 @@
+import {t} from "./i18n.mjs";
+
 export const ID = "reusable-spell-zones";
-export const EVENTS = { sweep: "範圍移到生物身上", enter: "生物移進範圍", end: "生物在範圍內結束自己的回合", appear: "範圍出現時" };
+export const EVENTS = {
+  get sweep() { return t("zone.EventSweep"); },
+  get enter() { return t("zone.EventEnter"); },
+  get end() { return t("zone.EventEnd"); },
+  get appear() { return t("zone.EventAppear"); }
+};
 export const PRESETS = {
-  guardians: { name: "靈體守衛", aliases: ["spiritguardians", "靈體守衛", "灵体卫士", "靈體衛士", "灵体守卫"], radius: 15, base: 3, dice: 3 },
-  woodland: { name: "咒喚林地精群", aliases: ["conjurewoodlandbeings", "咒喚林地精群", "咒唤林地精群", "召喚林地生物", "召唤林地生物"], radius: 10, base: 4, dice: 5 },
-  rain: {name:"火焰之雨", aliases:["rainoffire","火焰之雨"], radius:20, base:3, dice:3,
+  guardians: { get name() { return t("zone.SpiritGuardians"); }, aliases: ["spiritguardians", "靈體守衛", "灵体卫士", "靈體衛士", "灵体守卫"], radius: 15, base: 3, dice: 3 },
+  woodland: { get name() { return t("zone.ConjureWoodlandBeings"); }, aliases: ["conjurewoodlandbeings", "咒喚林地精群", "咒唤林地精群", "召喚林地生物", "召唤林地生物"], radius: 10, base: 4, dice: 5 },
+  rain: { get name() { return t("zone.RainOfFire"); }, aliases:["rainoffire","火焰之雨"], radius:20, base:3, dice:3,
     save:"dex", damage:"fire", minutes:1}
 };
 export function presetKey(item) {

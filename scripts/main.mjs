@@ -1,13 +1,14 @@
 import { sees } from "./visibility.mjs";
+import {loadCatalogs, registerTranslations, t, translationCredit, translationInfo} from "./i18n.mjs";
 import { ID, body, creatureKey, entry, routeCovers, sourceBody, turnKey, within } from "./rules.mjs";
-import { confirmWoodlandSave, configure, setupInterface } from "./interface.mjs";
+import { confirmWoodlandSave, configure, esc, setupInterface } from "./interface.mjs";
 import { installCastHooks, resolveActivity } from "./activities.mjs";
 import {installTemplateHooks,templatePoint,templateRow} from "./templates.mjs";
 import {installZoneAttacks} from "./zone-attacks.mjs";
 import {installMoveControl} from "./movement-ui.mjs";
 
 const gm=()=>game.user?.isActiveGM;
-const warn=e=>{ console.error(ID,e); ui.notifications.error(`持續範圍：${e.message ?? e}`); };
+const warn=e=>{ console.error(ID,e); ui.notifications.error(esc(t("zone.Error", {message:e.message ?? e}))); };
 const affected=new Set();
 let syncing=false, dirty=false, resolution=Promise.resolve();
 const activeEffect=e=>e && !e.disabled && !e.isSuppressed;
@@ -75,7 +76,7 @@ async function syncSpeeds() {
     const slows=actor.effects.filter(e=>e.getFlag(ID,"slow"));
     if(wanted.has(uuid)) {
       affected.add(uuid);
-      if(!slows.length) await actor.createEmbeddedDocuments("ActiveEffect",[{name:"靈體守衛 · 速度減半",
+      if(!slows.length) await actor.createEmbeddedDocuments("ActiveEffect",[{name:t("zone.Slow"),
         img:"icons/svg/wing.svg",transfer:false,flags:{[ID]:{slow:true}},changes:["walk","fly","swim","climb","burrow"].map(k=>({
           key:`system.attributes.movement.${k}`,mode:CONST.ACTIVE_EFFECT_MODES.MULTIPLY,value:"0.5",priority:50}))}]);
     } else {
@@ -189,9 +190,13 @@ async function expire() {
   requestSync();
 }
 Hooks.once("init",()=>{
-  setupInterface(requestSync);
+  const i18n = {t, registerTranslations, translationInfo, translationCredit};
+  game.modules.get(ID).api = {configure, i18n};
+  loadCatalogs().catch(error=>console.warn(ID, error));
+  Hooks.callAll(ID + ".translationsReady", i18n);
   installMoveControl({sceneZones,currentCombat,moveCandidates});
 });
+Hooks.once("setup",()=>setupInterface(requestSync));
 Hooks.once("ready",()=>{
   const splitAttack=installZoneAttacks(sceneZones,center);
   installCastHooks(splitAttack);
@@ -206,7 +211,6 @@ Hooks.once("ready",()=>{
   Hooks.on("updateActiveEffect",(effect,change)=>{
     if(foundry.utils.getProperty(change,`flags.${ID}.zone`)) startArea(effect);
   });
-  game.modules.get(ID).api={configure};
   Hooks.on("moveToken",moved);
   Hooks.on("combatTurnChange",turnChanged);
   for(const hook of ["canvasReady","createToken","deleteToken","userConnected","updateCombat"]) Hooks.on(hook,requestSync);

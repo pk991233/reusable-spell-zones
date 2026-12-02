@@ -1,5 +1,6 @@
 import { ID, PRESETS, configFor, durationSeconds } from "./rules.mjs";
 import { castChoices, esc } from "./interface.mjs";
+import {t} from "./i18n.mjs";
 
 function transient(raw,actor) {
   const item=new CONFIG.Item.documentClass(raw,{parent:actor});
@@ -21,8 +22,8 @@ function sourceToken(activity,usage) {
 }
 async function begin(activity,usage,dialog,message,config) {
   const source=sourceToken(activity,usage);
-  if (!source) return ui.notifications.warn("請先在目前場景放置或選取施法者 Token。");
-  if (!game.users.activeGM) return ui.notifications.warn("持續範圍需要一位 GM 在線。");
+  if (!source) return ui.notifications.warn(t("zone.NeedCasterToken"));
+  if (!game.users.activeGM) return ui.notifications.warn(t("zone.NeedGM"));
   const original=activity.item;
   const choices=await castChoices(config,source);
   if (!choices) return;
@@ -61,7 +62,7 @@ async function attach(context,activity,usage,results) {
   const concentration=results.effects?.find(e=>e.id===concentrationId || (e.origin===original.uuid && e.statuses?.has(CONFIG.specialStatusEffects.CONCENTRATING))) ??
     actor.effects.get(concentrationId);
   if ((config.preset || activity.duration.concentration) && !concentration) {
-    ui.notifications.warn("未建立專注效果，持續範圍沒有啟動。請確認 dnd5e 已啟用專注追蹤。"); return;
+    ui.notifications.warn(t("zone.MissingConcentration")); return;
   }
   const level=Number(results.message?.system?.spellLevel ?? (Number(original.system.level??0)+Number(usage.scaling||0)));
   const zone={...config,...choices,dc,level,name:original.name,itemId:original.id,actorId:actor.id,
@@ -131,7 +132,7 @@ export function repeatItem(zone,source,targetCount=1) {
 // Return only targets whose reservation may be released after an explicit cancellation.
 export async function resolveActivity(zone,source,targets) {
   const activity=repeatItem(zone,source,targets.length);
-  if(!activity) {ui.notifications.warn(`${zone.name}：找不到綁定的物品或活動。`);return targets;}
+  if(!activity) {ui.notifications.warn(esc(t("zone.MissingBoundActivity",{name:zone.name})));return targets;}
   const usage={consume:false,concentration:{begin:false,end:false},create:{measuredTemplate:false},
     scaling:zone.preset?0:Math.max(0,zone.level-Number(source.actor.items.get(zone.itemId)?.system.level??0)),
     spell:{slot:`spell${zone.level}`},targets:new Set(targets.map(t=>t.object)),
@@ -147,7 +148,7 @@ export async function resolveActivity(zone,source,targets) {
     const ability=[...activity.save.ability][0], dc=activity.save.dc.value;
     const cancelled=[],saves=[];
     for(const target of targets) {
-      const rolls=await target.actor.rollSavingThrow({ability,target:dc},{configure:false},{data:{flavor:`${esc(zone.name)} · DC ${dc}`}});
+      const rolls=await target.actor.rollSavingThrow({ability,target:dc},{configure:false},{data:{flavor:esc(t("zone.SaveRollFlavor",{name:zone.name,dc}))}});
       if(!rolls?.length) cancelled.push(target);
       else saves.push({target,multiplier:rolls[0].total<dc?1:({none:0,half:0.5,full:1}[activity.damage.onSave]??1)});
     }

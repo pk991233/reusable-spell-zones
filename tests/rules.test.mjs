@@ -1,5 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
+import "./locale-fixture.mjs";
 import {confirmWoodlandSave,setupInterface} from "../scripts/interface.mjs";
 import {ID,entry,within,body,sourceBody,presetKey,turnKey,configFor,PRESETS,moveCovers,routeCovers,routeLength} from "../scripts/rules.mjs";
 import {installTemplateHooks,movementError,movementWarnings,templatePoint} from "../scripts/templates.mjs";
@@ -240,6 +241,11 @@ test("English and Chinese follow and fixed areas use only the stated triggers",(
   assert.equal(frost.effect.dc,15);
   assert.equal(frost.effect.ability,"con");
   assert.equal(frost.effect.damage.type,"cold");
+  const simplified=inferDescription("以射程内一点为中心，半径十五英尺。当生物进入区域时，进行一次体质豁免。失败受到 2d6 寒冷伤害。每回合最多两次。");
+  assert.deepEqual([simplified.fields.anchor,simplified.fields.radius,simplified.fields.limit],["fixed",15,2]);
+  assert.deepEqual(simplified.fields.events,["enter"]);
+  assert.equal(simplified.effect.ability,"con");
+  assert.equal(simplified.effect.damage.type,"cold");
 });
 test("incomplete or unsupported descriptions leave decisions open",()=>{
   const empty=inferDescription("施法距離：120 呎。");
@@ -347,9 +353,9 @@ test("a template move checks distance and ownership of the turn and offers timin
   const castTurn={...combat,round:1};
   assert.equal(move(point(5),{combat:castTurn}),undefined);
   assert.deepEqual(movementWarnings(zone,combat,false),[]);
-  assert.deepEqual(movementWarnings(zone,castTurn,false),["還沒到施放後的下一個自己的回合。"]);
-  assert.deepEqual(movementWarnings(zone,castTurn,true),["還沒到施放後的下一個自己的回合。","施放者本回合已使用過動作。"]);
-  assert.deepEqual(movementWarnings(zone,combat,true),["施放者本回合已使用過動作。"]);
+  assert.deepEqual(movementWarnings(zone,castTurn,false),["move.BeforeNextTurn"]);
+  assert.deepEqual(movementWarnings(zone,castTurn,true),["move.BeforeNextTurn","move.ActionUsed"]);
+  assert.deepEqual(movementWarnings(zone,combat,true),["move.ActionUsed"]);
   assert.deepEqual(movementWarnings({...zone,moveAction:false},castTurn,true),[]);
   assert.deepEqual(movementWarnings(zone,null,true),[]);
   assert.ok(move(point(5),{combat:{...combat,combatant:{token:{uuid:"other"}}}}));
@@ -361,17 +367,18 @@ test("retries delivered as id-only changes confirm on the mover and recheck the 
   const user={id:"player",active:true}, state={round:2,combatantId:"Caster",turn:0};
   const combat={id:"fight",...state,current:state,combatant:{token:{uuid:"source"}}};
   const scene={id:"map",grid:{size:100,distance:5},templates:new Map()};
-  const zone={sourceUuid:"source",sourceScene:scene.id,templateId:"area",moveRange:60,moveAction:true};
+  const zone={name:"Ember Ring",sourceUuid:"source",sourceScene:scene.id,templateId:"area",moveRange:60,moveAction:true};
   const flags={effect:"effect",moveTurn:turnKey(combat,state)};
   const template={id:"area",uuid:"template",parent:scene,x:0,y:0,elevation:0,
     getFlag:(_,k)=>flags[k],unsetFlag:(_,k)=>delete flags[k],testUserPermission:u=>u===user,
     update:changes=>applied.push(changes)};
   scene.templates.set(template.id,template);
   const docs={effect:{getFlag:()=>zone},source:{actor:{}}};
-  const globals={Hooks:{on:(name,fn)=>hooks.set(name,fn)},fromUuidSync:uuid=>docs[uuid],canvas:{scene},
-    game:{user:{isActiveGM:true},users:new Map([[user.id,user]]),modules:new Map(),actors:{contents:[]},scenes:[]},
+  const gm={id:"gm",isGM:true,isActiveGM:true};
+  const globals={Hooks:{on:(name,fn)=>hooks.set(name,fn)},fromUuidSync:uuid=>docs[uuid],canvas:{scene},CONFIG:{queries:{}},
+    game:{user:gm,i18n:{lang:"zh-TW"},users:new Map([[user.id,user],[gm.id,gm]]),modules:new Map(),actors:{contents:[]},scenes:[]},
     foundry:{utils:{deepClone:structuredClone,getProperty:(obj,path)=>path.split(".").reduce((v,k)=>v?.[k],obj)},
-      applications:{api:{DialogV2:{query:u=>new Promise(resolve=>prompts.push({user:u,resolve}))}}}}};
+      applications:{api:{DialogV2:{confirm:options=>new Promise(resolve=>prompts.push({user:game.user,options,resolve}))}}}}};
   for(const [key,value] of Object.entries(globals)){
     const old=Object.getOwnPropertyDescriptor(globalThis,key);
     t.after(()=>old?Object.defineProperty(globalThis,key,old):delete globalThis[key]);
@@ -379,6 +386,14 @@ test("retries delivered as id-only changes confirm on the mover and recheck the 
   }
   const errors=[];
   installTemplateHooks({live:()=>true,currentCombat:()=>combat,swept:(...args)=>sweeps.push(args),warn:e=>errors.push(e)});
+  user.query=(key,data)=>{
+    assert.equal(key,ID+".confirmMove");
+    assert.deepEqual(data.reasons,["move.ActionUsed"]);
+    const sender=globalThis.game;
+    globalThis.game={...sender,user,i18n:{lang:"en"}};
+    try {return CONFIG.queries[key](structuredClone(data));}
+    finally {globalThis.game=sender;}
+  };
   const tick=()=>new Promise(resolve=>setImmediate(resolve));
   async function submit(id) {
     flags.moveRequest={id,revision:0,turn:flags.moveTurn,mode:"path",from:{x:0,y:0,elevation:0},to:{x:80,y:0,elevation:0}};
@@ -386,6 +401,8 @@ test("retries delivered as id-only changes confirm on the mover and recheck the 
     await tick();
     const prompt=prompts.shift();
     assert.equal(prompt?.user,user);
+    assert.equal(prompt.options.window.title,"Move template · Ember Ring");
+    assert.match(prompt.options.content,/The caster has already used an action this turn\./);
     return prompt;
   }
   (await submit("cancel")).resolve(null);
@@ -475,29 +492,50 @@ test("woodland sends one confirmation to the current world setting's recipient",
   users.activeGM = gm;
   users.get = id => users.find(user => user.id === id);
   const owners = new Set([owner,caster]);
-  const source = {name:"Druid", actor:{testUserPermission:(user,level)=>level==="OWNER" && owners.has(user)}};
+  const source = {name:"Druid <Ivy>", actor:{testUserPermission:(user,level)=>level==="OWNER" && owners.has(user)}};
   const zone = {name:"Woodland",userId:caster.id}, target = {name:"Scout"};
   const requests = [], settings = new Map();
   let response = true;
-  globalThis.game = {users, settings:{
-    register:(id,key,data)=>settings.set(id+"."+key,{...data,value:data.default}),
+  globalThis.game = {users,user:gm,i18n:{lang:"zh-TW"},settings:{
+    register:(id,key,data)=>{data.value=data.default;settings.set(id+"."+key,data);},
     get:(id,key)=>settings.get(id+"."+key).value
   }};
-  globalThis.Hooks = {on(){}};
-  globalThis.foundry = {applications:{api:{DialogV2:{query:async user => {
-    requests.push(user);
+  const hooks=new Map();
+  globalThis.Hooks = {on:(name,fn)=>hooks.set(name,fn),once:(name,fn)=>hooks.set(name,fn)};
+  globalThis.CONFIG = {queries:{}};
+  globalThis.foundry = {applications:{api:{DialogV2:{confirm:async options => {
+    requests.push({recipient:game.user,options});
     return response;
   }}}}};
-  t.after(()=>{delete globalThis.game; delete globalThis.Hooks; delete globalThis.foundry;});
+  t.after(()=>{delete globalThis.game; delete globalThis.Hooks; delete globalThis.foundry; delete globalThis.CONFIG;});
+  gm.isSelf=true;
+  const languageOf=user=>user===gm?"zh-TW":user===caster?"zh-CN":"en";
+  for(const recipient of [owner,caster]){
+    recipient.query=(key,payload)=>{
+      assert.equal(key,ID+".confirmWoodlandSave");
+      assert.deepEqual(payload,{name:zone.name,source:source.name,target:target.name});
+      const sender=globalThis.game;
+      globalThis.game={...sender,user:recipient,i18n:{lang:languageOf(recipient)}};
+      try {return CONFIG.queries[key](structuredClone(payload));}
+      finally {globalThis.game=sender;}
+    };
+  }
 
   setupInterface(()=>{});
+  hooks.get("setup")?.();
   const setting = settings.get(ID+".woodlandSaveController");
   assert.equal(setting.scope,"world");
   assert.equal(setting.default,"gm");
   assert.equal(setting.restricted,true);
   async function expectPrompt(recipient) {
     assert.equal(await confirmWoodlandSave(zone,source,target),response===true);
-    assert.deepEqual(requests.splice(0),[recipient]);
+    assert.equal(requests.length,1);
+    const request=requests.pop();
+    assert.equal(request.recipient,recipient);
+    assert.equal(request.options.window.title,zone.name);
+    const expected={"zh-TW":"感知豁免嗎","zh-CN":"感知豁免吗",en:"Wisdom saving throw"};
+    assert.ok(request.options.content.includes(expected[languageOf(recipient)]));
+    assert.ok(request.options.content.includes("Druid &lt;Ivy&gt;"));
   }
   await expectPrompt(gm);
   setting.value = "player";

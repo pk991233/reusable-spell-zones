@@ -10,6 +10,40 @@ Foundry VTT 13 的 dnd5e 模組。在物品上設定一次，之後施放時由�
 2. 在 Manifest URL 貼上 `https://github.com/pk991233/reusable-spell-zones/releases/latest/download/module.json`。
 3. 進入世界，在「遊戲設定 → 管理模組」啟用「持續範圍自動結算」並重新載入。手動安裝時，將 Release 附件 `reusable-spell-zones.zip` 解壓到 `Data/modules/reusable-spell-zones/`，讓 `module.json` 位於此資料夾的第一層。
 
+## 語言與翻譯貢獻
+
+在「遊戲設定 → 設定遊戲 → 核心」更改語言，再依 Foundry 的提示重新載入。每位玩家都可以使用自己的語言。物品設定、移動尺、移動確認和豁免詢問會跟隨該玩家的選擇。角色、物品及既有聊天訊息保留原有名稱和內容。
+
+| 遊戲語言 | 內建文字 |
+| --- | --- |
+| 繁體中文 | 繁體中文原文 |
+| 简体中文 | AI 翻译 |
+| English | AI translation |
+
+社群譯文逐條優先。若只翻譯一個按鈕，其他文字繼續使用該語言的內建翻譯。模組在設定和移動確認視窗標示翻譯來源。使用尚無內建翻譯的語言時，缺少的項目會顯示英文。
+
+**翻譯包**可以直接使用 Foundry 的語言 JSON。以 `scripts/locales/en.json` 或 `scripts/locales/zh-cn.json` 查找文字鍵，在翻譯包對應語言的 JSON 內加入 `RSZCommunity`。保留原文的 `{name}`、`{distance}` 等參數。這個範例只取代簡體中文的「繼續移動」按鈕。
+
+```json
+{
+  "RSZCommunity": {
+    "move": { "Continue": "继续前进" }
+  }
+}
+```
+
+把這個檔案列在翻譯包 `module.json` 的 `languages` 中，`lang` 填遊戲實際使用的語言代碼，例如 `cn`、`zh-tw` 或 `en`。啟用翻譯包後重新載入，Foundry 即會套用。
+
+**模組作者**也可透過以下 hook 提供部分譯文並署名。把監聽器放在翻譯模組的入口檔。遊戲啟動後，巨集可從 `game.modules.get("reusable-spell-zones").api.i18n` 取得同一組方法。`t(key, data)` 取得畫面文字，`translationInfo(key)` 可查詢該條文字的來源與譯者。
+
+```js
+Hooks.once("reusable-spell-zones.translationsReady", i18n => {
+  i18n.registerTranslations("zh-CN", {
+    "move.Continue": "继续前进"
+  }, {author: "译者姓名"});
+});
+```
+
 ## 施放內建法術
 
 | 法術 | 範圍與選擇 | 豁免失敗 |

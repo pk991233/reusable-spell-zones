@@ -1,4 +1,5 @@
 import {routeLength} from "./rules.mjs";
+import {t} from "./i18n.mjs";
 
 // This preview belongs to the mover. Its distances use the same scale as the spell budget.
 export function createMovementRuler(scale) {
@@ -21,7 +22,7 @@ export function createMovementRuler(scale) {
     line.lineStyle(1/zoom,0x262421).beginFill(color);
     for(const p of points) line.drawCircle(p.x,p.y,3/zoom);
     line.endFill();
-    label.text=Number((routeLength(points)*scale).toFixed(2))+" 呎";
+    label.text=t("move.DistanceFeet",{distance:Number((routeLength(points)*scale).toFixed(2))});
     badge.clear().beginFill(0x292723,0.94).drawRoundedRect(0,0,label.width+14,label.height+6,4).endFill();
     const end=points.at(-1);
     badge.scale.set(1/zoom);

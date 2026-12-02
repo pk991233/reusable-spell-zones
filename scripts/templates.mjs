@@ -1,4 +1,18 @@
 import {ID, feetPerUnit, routeLength, turnKey} from "./rules.mjs";
+import {t} from "./i18n.mjs";
+import {esc} from "./interface.mjs";
+
+const confirmMoveQuery = ID + ".confirmMove";
+const allowedWarnings = new Set(["move.BeforeNextTurn","move.ActionUsed"]);
+
+function confirmOnMover({name,reasons}) {
+  if(!Array.isArray(reasons) || !reasons.length || !reasons.every(key=>allowedWarnings.has(key))) return false;
+  return foundry.applications.api.DialogV2.confirm({
+    window:{title:t("move.ConfirmTitle",{name})},
+    content:`<p>${reasons.map(key=>esc(t(key))).join("<br>")}</p><p>${esc(t("move.ConfirmPrompt"))}</p>`,
+    yes:{label:t("move.ConfirmYes")},no:{label:t("move.ConfirmNo"),default:true},rejectClose:false
+  });
+}
 
 export function circleAppearance(scene, zone) {
   return {t:"circle", distance:zone.radius / feetPerUnit(scene),
@@ -23,17 +37,17 @@ export const position=doc=>({x:doc.x,y:doc.y,elevation:doc.elevation});
 const samePosition=(a,b)=>a.x===b.x && a.y===b.y && a.elevation===b.elevation;
 export function movementError(zone, from, to, combat, via=[]) {
   if(zone.moveRange>0 && routeLength([from,...via,to])>zone.moveRange+1e-6)
-    return `模板每次最多移動 ${zone.moveRange} 呎。`;
+    return t("move.OverLimit",{distance:zone.moveRange});
   if(!zone.moveAction || !combat) return;
-  if(combat.combatant?.token?.uuid!==zone.sourceUuid) return "只能在施放者自己的回合移動模板。";
+  if(combat.combatant?.token?.uuid!==zone.sourceUuid) return t("move.WrongTurn");
 }
 export function movementWarnings(zone,combat,actionUsed) {
   const reasons=[];
   if(!zone.moveAction || !combat) return reasons;
   const cast=zone.castTurn;
   if(cast?.combatId===combat.id && (combat.round<cast.round || (combat.round===cast.round && combat.turn<=cast.turn)))
-    reasons.push("還沒到施放後的下一個自己的回合。");
-  if(actionUsed) reasons.push("施放者本回合已使用過動作。");
+    reasons.push("move.BeforeNextTurn");
+  if(actionUsed) reasons.push("move.ActionUsed");
   return reasons;
 }
 export function moveError(template,row,from,to,combat) {
@@ -42,6 +56,7 @@ export function moveError(template,row,from,to,combat) {
 }
 
 export function installTemplateHooks({live,currentCombat,appeared,swept,warn}) {
+  CONFIG.queries[confirmMoveQuery]=confirmOnMover;
   let writes=Promise.resolve();
   const pendingPrompts=new Set();
   const schedule=fn=>{if(game.user.isActiveGM) writes=writes.then(()=>game.user.isActiveGM && fn()).catch(warn);};
@@ -64,7 +79,7 @@ export function installTemplateHooks({live,currentCombat,appeared,swept,warn}) {
     if(!row) return;
     if("distance" in change || "t" in change) {
       if((change.distance??template.distance)!==template.distance || (change.t??template.t)!==template.t) {
-        ui.notifications.warn("請在施放前從物品設定範圍尺寸。");return false;
+        ui.notifications.warn(t("move.ResizeBeforeCast"));return false;
       }
     }
     if(!["x","y","elevation"].some(key=>key in change) || (options.zoneMove && game.user.isActiveGM)) return;
@@ -74,10 +89,10 @@ export function installTemplateHooks({live,currentCombat,appeared,swept,warn}) {
     const combat=currentCombat(template.parent),turn=combat?turnKey(combat,combat.current):null;
     const revision=template.getFlag(ID,"moveRevision")??0, plan=options.zonePlan;
     if(plan && (!plan.from || plan.turn!==turn || plan.revision!==revision || !samePosition(plan.from,from))) {
-      ui.notifications.warn("模板或回合已變更，請重新選擇移動。");return false;
+      ui.notifications.warn(t("move.Changed"));return false;
     }
     const error=moveError(template,row,from,to,combat);
-    if(error || !game.users.activeGM) {ui.notifications.warn(error??"需要一位 GM 在線。");return false;}
+    if(error || !game.users.activeGM) {ui.notifications.warn(error??t("move.RequiresGM"));return false;}
     foundry.utils.setProperty(change,`flags.${ID}.moveRequest`,{id:foundry.utils.randomID(),from,to,turn,revision,
       mode:plan?.mode??row.zone.moveMode??"path",selection:plan?.selection??null,via:[]});
   });
@@ -86,11 +101,8 @@ export function installTemplateHooks({live,currentCombat,appeared,swept,warn}) {
     if(pendingPrompts.has(key)) return;
     pendingPrompts.add(key);
     try {
-      const approved=await foundry.applications.api.DialogV2.query(user,"confirm",{
-        window:{title:`移動模板 · ${row.zone.name}`},
-        content:`<p>${reasons.join("<br>")}</p><p>仍要移動這個模板並結算目標嗎？</p>`,
-        yes:{label:"仍要移動"},no:{label:"取消移動",default:true},rejectClose:false
-      });
+      const data={name:row.zone.name,reasons};
+      const approved=await (user.isSelf?confirmOnMover(data):user.query(confirmMoveQuery,data));
       if(approved===true) schedule(()=>applyMove(template,request,user.id,reasons));
       else schedule(()=>{
         if(template.parent.templates.has(template.id) && template.getFlag(ID,"moveRequest")?.id===request.id)

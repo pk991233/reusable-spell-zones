@@ -1,5 +1,6 @@
 import {body, feetPerUnit, within} from "./rules.mjs";
 import {circleAppearance} from "./templates.mjs";
+import {t} from "./i18n.mjs";
 
 let pendingPlacement;
 let cleanup = Promise.resolve();
@@ -95,7 +96,7 @@ async function pickPoint(scene, elevation, source, config, signal, movement) {
     const center = {x: point.x * feetPerPixel, y: point.y * feetPerPixel, z: elevation * unit, rx: 0, ry: 0};
     if (config.placementRange && !within(body(source), center, config.placementRange)) {
       move(event);
-      ui.notifications.warn(`請選擇距施放者 ${config.placementRange} 呎內的位置。`);
+      ui.notifications.warn(t("move.PlacementRange",{distance:config.placementRange}));
       return;
     }
     resolvePick(center);
@@ -153,7 +154,7 @@ async function pickPoint(scene, elevation, source, config, signal, movement) {
       board.addEventListener("pointermove", move, capture);
       await Promise.all([preview.draw(), minimize && sheet.minimize()]);
     }
-    ui.notifications.info(config.pickMessage ?? "移動滑鼠預覽範圍，左鍵放置。按住 Shift 自由定位，Esc 取消。");
+    ui.notifications.info(config.pickMessage ?? t("move.PlaceHint"));
     return await selected;
   } finally {
     listeners.abort();
