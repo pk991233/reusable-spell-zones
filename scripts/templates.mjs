@@ -26,9 +26,15 @@ export function movementError(zone, from, to, combat) {
     return `模板每次最多移動 ${zone.moveRange} 呎。`;
   if(!zone.moveAction || !combat) return;
   if(combat.combatant?.token?.uuid!==zone.sourceUuid) return "只能在施放者自己的回合移動模板。";
+}
+export function movementWarnings(zone,combat,actionUsed) {
+  const reasons=[];
+  if(!zone.moveAction || !combat) return reasons;
   const cast=zone.castTurn;
   if(cast?.combatId===combat.id && (combat.round<cast.round || (combat.round===cast.round && combat.turn<=cast.turn)))
-    return "從施放後的下一個自己的回合起，才能移動模板。";
+    reasons.push("還沒到施放後的下一個自己的回合。");
+  if(actionUsed) reasons.push("施放者本回合已使用過動作。");
+  return reasons;
 }
 export function moveError(template,row,from,to,combat) {
   const {zone}=row;
@@ -75,24 +81,24 @@ export function installTemplateHooks({live,currentCombat,appeared,swept,warn}) {
     foundry.utils.setProperty(change,`flags.${ID}.moveRequest`,{id:foundry.utils.randomID(),from,to,turn,revision,
       mode:plan?.mode??row.zone.moveMode??"path",selection:plan?.selection??null});
   });
-  async function confirmSpentAction(template,request,user,row) {
+  async function confirmMove(template,request,user,row,reasons) {
     const key=JSON.stringify([template.uuid,request.turn,request.revision,user.id]);
     if(pendingPrompts.has(key)) return;
     pendingPrompts.add(key);
     try {
       const approved=await foundry.applications.api.DialogV2.query(user,"confirm",{
         window:{title:`移動模板 · ${row.zone.name}`},
-        content:"<p>施放者本回合已使用過動作，仍要移動這個模板並結算目標嗎？</p>",
+        content:`<p>${reasons.join("<br>")}</p><p>仍要移動這個模板並結算目標嗎？</p>`,
         yes:{label:"仍要移動"},no:{label:"取消移動",default:true},rejectClose:false
       });
-      if(approved===true) schedule(()=>applyMove(template,request,user.id,true));
+      if(approved===true) schedule(()=>applyMove(template,request,user.id,reasons));
       else schedule(()=>{
         if(template.parent.templates.has(template.id) && template.getFlag(ID,"moveRequest")?.id===request.id)
           return template.unsetFlag(ID,"moveRequest");
       });
     } finally {pendingPrompts.delete(key);}
   }
-  async function applyMove(template,request,userId,approved=false) {
+  async function applyMove(template,request,userId,approved=[]) {
     const row=templateRow(template), user=game.users.get(userId);
     if(!row || !template.parent.templates.has(template.id) || !live(row.effect,row.zone) || !user?.active ||
       !(user.isGM || template.testUserPermission(user,"OWNER"))) return;
@@ -106,9 +112,10 @@ export function installTemplateHooks({live,currentCombat,appeared,swept,warn}) {
     const moveTurn=combat && row.zone.moveAction ? request.turn : null;
     const midi=game.modules.get("midi-qol")?.active;
     const midiSpent=moveTurn && midi && row.source.actor.getFlag("midi-qol","actions")?.action;
-    if(moveTurn && !approved && (midiSpent || template.getFlag(ID,"moveTurn")===moveTurn)) {
+    const reasons=movementWarnings(row.zone,combat,midiSpent || (moveTurn && template.getFlag(ID,"moveTurn")===moveTurn));
+    if(reasons.some(reason=>!approved.includes(reason))) {
       // Keep other moves running while the initiating player or GM decides.
-      confirmSpentAction(template,request,user,row).catch(warn);
+      confirmMove(template,request,user,row,reasons).catch(warn);
       return;
     }
     await template.update({...position(to),[`flags.${ID}.moveTurn`]:moveTurn,

@@ -1,5 +1,5 @@
 import {ID,feetPerUnit,turnKey} from "./rules.mjs";
-import {choosePoint,createPreview,movePreview} from "./placement.mjs";
+import {choosePoint,createPreview,movePreview,snapTemplatePoint} from "./placement.mjs";
 import {esc} from "./interface.mjs";
 import {position,templatePoint,moveError} from "./templates.mjs";
 
@@ -15,6 +15,38 @@ export function destination(from,point,feet,feetPerPixel) {
   const ratio=Math.min(1,feet/(span*feetPerPixel)),x=dx*ratio,y=dy*ratio;
   const round=Math.hypot(Math.round(x),Math.round(y))*feetPerPixel<=feet+1e-7 ? Math.round : Math.trunc;
   return {x:from.x+round(x),y:from.y+round(y),elevation:from.elevation};
+}
+
+export function movementDestination(from,point,feet,scale,free=false) {
+  const grid=canvas.grid;
+  if(free || grid.isGridless) return destination(from,point,feet,scale);
+  const dx=point.x-from.x,dy=point.y-from.y,distance=Math.hypot(dx,dy)*scale;
+  if(!distance || !(feet>0)) return {...from};
+  const ratio=Math.min(1,feet/distance);
+  const aim={x:from.x+dx*ratio,y:from.y+dy*ratio};
+  const reachable=p=>Math.hypot(p.x-from.x,p.y-from.y)*scale<=feet+1e-7;
+  const snapped=snapTemplatePoint(aim);
+  if(reachable(snapped)) return {...from,...snapped};
+
+  // The closest snap can be just beyond the movement budget. Check the native
+  // snap sites of the boundary cell and its neighbors for the closest legal one.
+  let best=from,bestDistance=Infinity;
+  function consider(p) {
+    const candidate=snapTemplatePoint(p);
+    const d=Math.hypot(candidate.x-aim.x,candidate.y-aim.y);
+    if(d<bestDistance && reachable(candidate)) {best=candidate;bestDistance=d;}
+  }
+  const cell=grid.getOffset(aim);
+  for(const offset of [cell,...grid.getAdjacentOffsets(cell)]) {
+    consider(grid.getCenterPoint(offset));
+    const vertices=grid.getVertices(offset);
+    for(const [i,v] of vertices.entries()) {
+      const next=vertices[(i+1)%vertices.length];
+      consider(v);
+      consider({x:(v.x+next.x)/2,y:(v.y+next.y)/2});
+    }
+  }
+  return {...from,x:best.x,y:best.y};
 }
 
 async function chooseTemplate(rows) {
@@ -40,15 +72,15 @@ async function moveTemplate({sceneZones,currentCombat,moveCandidates}) {
   const error=moveError(template,row,from,from,combat);
   if(error) return ui.notifications.warn(error);
   const scale=scene.grid.distance*feetPerUnit(scene)/scene.grid.size;
-  const project=point=>destination(from,point,zone.moveRange>0?zone.moveRange:Infinity,scale);
+  const project=(point,free)=>movementDestination(from,point,zone.moveRange>0?zone.moveRange:Infinity,scale,free);
   const preview=createPreview(scene,from.elevation,zone,from);
   try {
     await preview.draw();
-    const endpoint=await choosePoint(scene,from.elevation,null,{radius:zone.radius,
-      pickMessage:"拖曳後放開，或點選目的地。放開左鍵後確認距離與目標，Esc 取消。"},
+    const pick=await choosePoint(scene,from.elevation,null,{radius:zone.radius,
+      pickMessage:"拖曳後放開，或點選目的地。預設吸附格線，按住 Shift 自由定位，Esc 取消。"},
       {template,from,preview,project});
-    if(!endpoint || preview.destroyed || canvas.scene!==scene) return;
-    const plan=await reviewMove(row,{from,endpoint,scale,turn,preview},moveCandidates);
+    if(!pick || preview.destroyed || canvas.scene!==scene) return;
+    const plan=await reviewMove(row,{from,...pick,scale,turn,preview},moveCandidates);
     if(!plan || preview.destroyed || canvas.scene!==scene || !scene.templates.has(template.id)) return;
     await template.update(plan.to,{zonePlan:{from,revision,turn,mode:plan.mode,selection:plan.selection}});
   } finally {
@@ -56,7 +88,7 @@ async function moveTemplate({sceneZones,currentCombat,moveCandidates}) {
   }
 }
 
-async function reviewMove(row,{from,endpoint,scale,turn,preview},moveCandidates) {
+async function reviewMove(row,{from,endpoint,free,scale,turn,preview},moveCandidates) {
   const {template,zone}=row;
   const origin=templatePoint(template,zone,from);
   const max=length(origin,templatePoint(template,zone,endpoint));
@@ -80,11 +112,12 @@ async function reviewMove(row,{from,endpoint,scale,turn,preview},moveCandidates)
         function refresh() {
           const feet=distance.valueAsNumber;
           const valid=Number.isFinite(feet) && feet>0 && feet<=inputMax;
-          to=valid ? destination(from,endpoint,feet,scale) : from;
-          if(valid && feet===inputMax) to=endpoint;
+          if(!valid) to=from;
+          else if(feet===inputMax) to=endpoint;
+          else to=movementDestination(from,endpoint,feet,scale,free);
           movePreview(preview,to);
           const end=templatePoint(template,zone,to),actual=length(origin,end);
-          distance.setCustomValidity(valid && actual>0?"":"請輸入可讓模板移動至少一個像素、且在上限內的距離。");
+          distance.setCustomValidity(valid && actual>0?"":"請輸入能讓模板抵達下一個位置、且在上限內的距離。");
           listed=actual?moveCandidates(row,origin,end,turn,mode.value).filter(t=>game.user.isGM || (!t.hidden && t.object?.isVisible)):[];
           list.replaceChildren();
           for(const t of listed) {

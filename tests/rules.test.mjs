@@ -2,10 +2,10 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {confirmWoodlandSave,setupInterface} from "../scripts/interface.mjs";
 import {ID,entry,within,body,sourceBody,presetKey,turnKey,configFor,PRESETS,moveCovers} from "../scripts/rules.mjs";
-import {installTemplateHooks,movementError,templatePoint} from "../scripts/templates.mjs";
+import {installTemplateHooks,movementError,movementWarnings,templatePoint} from "../scripts/templates.mjs";
 import {installZoneAttacks} from "../scripts/zone-attacks.mjs";
 import {inferDescription,planActivities} from "../scripts/description.mjs";
-import {destination} from "../scripts/movement-ui.mjs";
+import {destination,movementDestination} from "../scripts/movement-ui.mjs";
 import {resolveActivity} from "../scripts/activities.mjs";
 import {choosePoint} from "../scripts/placement.mjs";
 const point=(x,y=0,z=0)=>({x,y,z,rx:0,ry:0});
@@ -90,8 +90,8 @@ test("movement waits for the original pointer to release and aims from the relea
   const template={object:{controlIcon:{visible:true,getBounds:()=>({contains:x=>Math.abs(x-from.x)<10})}}};
   const movement={template,from,preview,project:p=>destination(from,p,20,0.05)};
   const tick=()=>new Promise(resolve=>setImmediate(resolve));
-  const pointer=(type,x,id=1)=>board.dispatchEvent(Object.assign(new Event(type,{cancelable:true}),
-    {clientX:x,clientY:50,pointerId:id,isPrimary:true,button:type==="pointermove"?-1:0}));
+  const pointer=(type,x,id=1,shiftKey=false)=>board.dispatchEvent(Object.assign(new Event(type,{cancelable:true}),
+    {clientX:x,clientY:50,pointerId:id,isPrimary:true,shiftKey,button:type==="pointermove"?-1:0}));
   const choose=()=>choosePoint(scene,0,null,{radius:20},movement);
   let resolved=false;
   const first=choose().then(value=>{resolved=true;return value;});
@@ -106,12 +106,37 @@ test("movement waits for the original pointer to release and aims from the relea
   await tick();
   assert.equal(resolved,false);
   pointer("pointerup",300);
-  assert.deepEqual(await first,{...from,x:300});
+  assert.deepEqual(await first,{endpoint:{...from,x:300},free:false});
   assert.equal(document.x,300);
+  const shifted=choose();
+  await tick();
+  pointer("pointerdown",260);
+  pointer("pointerup",265,1,true);
+  assert.deepEqual(await shifted,{endpoint:{...from,x:265},free:true});
   const cancelled=choose();
   await tick();
   pointer("pointerdown",260);pointer("pointercancel",260);pointer("pointerup",340);
   assert.equal(await cancelled,null);
+});
+test("movement uses placement snaps, including reachable sites near the distance limit",t=>{
+  const grid={getOffset:({x,y})=>({i:Math.floor(y/100),j:Math.floor(x/100)}),
+    getAdjacentOffsets:()=>[],getCenterPoint:({i,j})=>({x:j*100+50,y:i*100+50}),
+    getVertices:({i,j})=>[[0,0],[1,0],[1,1],[0,1]].map(([dx,dy])=>({x:(j+dx)*100,y:(i+dy)*100}))};
+  const old=Object.getOwnPropertyDescriptor(globalThis,"canvas");
+  globalThis.canvas={grid,templates:{getSnappedPoint:({x,y})=>({x:Math.round(x/50)*50,y:Math.round(y/50)*50})}};
+  t.after(()=>old?Object.defineProperty(globalThis,"canvas",old):delete globalThis.canvas);
+  const from={x:0,y:0,elevation:10},scale=0.05;
+  for(const [x,y,sx,sy] of [[47,46,50,50],[96,98,100,100],[103,53,100,50]]) {
+    assert.deepEqual(movementDestination(from,{x,y},60,scale),{...from,x:sx,y:sy});
+  }
+  const p={x:800,y:800},atLimit=movementDestination(from,p,3,scale);
+  assert.ok(Math.hypot(atLimit.x,atLimit.y)*scale<=3 && atLimit.x+atLimit.y===50);
+  const offGrid={...from,x:13,y:11};
+  assert.deepEqual(movementDestination(offGrid,p,0.1,scale),offGrid);
+  const aim={x:137,y:89};
+  assert.deepEqual(movementDestination(from,aim,60,scale,true),{...from,...aim});
+  grid.isGridless=true;
+  assert.deepEqual(movementDestination(from,aim,60,scale),{...from,...aim});
 });
 test("edited distance stops on the chosen straight segment within the available movement",()=>{
   const from={x:100,y:50,elevation:20};
@@ -285,14 +310,21 @@ test("cylinder tests include the base, roof, horizontal sweep and vertical entry
   assert.ok(Math.abs(p.z-10)<1e-8 && Math.abs(p.x-5)<1e-8 && Math.abs(p.y-10)<1e-8);
   assert.equal(p.height,40);
 });
-test("a template move checks 3D distance, caster turn and cast turn",()=>{
+test("a template move checks distance and ownership of the turn and offers timing exceptions",()=>{
   const state={combatantId:"caster",round:2,turn:0};
   const combat={id:"fight",...state,current:state,combatant:{token:{uuid:"token"}}};
   const zone={sourceUuid:"token",castTurn:{combatId:"fight",round:1,turn:0},moveAction:true,moveRange:60};
   const move=(to,opts={})=>movementError({...zone,...opts.zone},point(0),to,opts.combat??combat);
   assert.equal(move(point(60)),undefined);
   assert.ok(move(point(60,0,1)));
-  assert.ok(move(point(5),{combat:{...combat,round:1}}));
+  const castTurn={...combat,round:1};
+  assert.equal(move(point(5),{combat:castTurn}),undefined);
+  assert.deepEqual(movementWarnings(zone,combat,false),[]);
+  assert.deepEqual(movementWarnings(zone,castTurn,false),["還沒到施放後的下一個自己的回合。"]);
+  assert.deepEqual(movementWarnings(zone,castTurn,true),["還沒到施放後的下一個自己的回合。","施放者本回合已使用過動作。"]);
+  assert.deepEqual(movementWarnings(zone,combat,true),["施放者本回合已使用過動作。"]);
+  assert.deepEqual(movementWarnings({...zone,moveAction:false},castTurn,true),[]);
+  assert.deepEqual(movementWarnings(zone,null,true),[]);
   assert.ok(move(point(5),{combat:{...combat,combatant:{token:{uuid:"other"}}}}));
   assert.equal(move(point(5),{zone:{moveAction:false},combat:{...combat,round:1}}),undefined);
   assert.equal(move(point(100),{zone:{moveRange:0}}),undefined);

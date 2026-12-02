@@ -4,6 +4,11 @@ import {circleAppearance} from "./templates.mjs";
 let pendingPlacement;
 let cleanup = Promise.resolve();
 
+export function snapTemplatePoint(point) {
+  const snapped=canvas.templates.getSnappedPoint(point);
+  return {x:Math.round(snapped.x),y:Math.round(snapped.y)};
+}
+
 export function createPreview(scene, elevation, config, point) {
   // An unsaved document gives ordinary players the same preview without creating a scene template.
   const document = new CONFIG.MeasuredTemplate.documentClass({
@@ -51,10 +56,10 @@ async function pickPoint(scene, elevation, source, config, signal, movement) {
       y: (event.clientY - rect.top) * screen.height / rect.height};
   }
   function position(event) {
-    let point = event ? canvas.stage.toLocal(screenPosition(event)) : canvas.mousePosition;
-    if (movement) return movement.project(point);
+    const point = event ? canvas.stage.toLocal(screenPosition(event)) : canvas.mousePosition;
+    if (movement) return movement.project(point,shiftKey);
     if (!showRadius) return point;
-    if (!shiftKey) point = canvas.templates.getSnappedPoint(point);
+    if (!shiftKey) return snapTemplatePoint(point);
     return {x: Math.round(point.x), y: Math.round(point.y)};
   }
 
@@ -114,9 +119,10 @@ async function pickPoint(scene, elevation, source, config, signal, movement) {
       movePreview(preview, movement.from);
       return;
     }
+    shiftKey = event.shiftKey;
     const endpoint = position(event);
     movePreview(preview, endpoint);
-    if (endpoint.x !== movement.from.x || endpoint.y !== movement.from.y) resolvePick(endpoint);
+    if (endpoint.x !== movement.from.x || endpoint.y !== movement.from.y) resolvePick({endpoint,free:!!shiftKey});
   }
   const teardown = Hooks.on("canvasTearDown", cancel);
   const pan = showRadius ? Hooks.on("canvasPan", refresh) : null;
@@ -137,10 +143,10 @@ async function pickPoint(scene, elevation, source, config, signal, movement) {
       window.addEventListener("blur", cancel, {signal: listeners.signal});
     } else board.addEventListener("pointerdown", pick, capture);
     window.addEventListener("keydown", key, capture);
+    if (showRadius) window.addEventListener("keyup", key, capture);
     if (showRadius && !movement) {
       preview = createPreview(scene, elevation, config, position());
       board.addEventListener("pointermove", move, capture);
-      window.addEventListener("keyup", key, capture);
       await Promise.all([preview.draw(), minimize && sheet.minimize()]);
     }
     ui.notifications.info(config.pickMessage ?? "移動滑鼠預覽範圍，左鍵放置。按住 Shift 自由定位，Esc 取消。");
