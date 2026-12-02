@@ -1,4 +1,4 @@
-import {ID, feetPerUnit, turnKey} from "./rules.mjs";
+import {ID, feetPerUnit, routeLength, turnKey} from "./rules.mjs";
 
 export function circleAppearance(scene, zone) {
   return {t:"circle", distance:zone.radius / feetPerUnit(scene),
@@ -21,8 +21,8 @@ export function templateRow(template) {
 
 export const position=doc=>({x:doc.x,y:doc.y,elevation:doc.elevation});
 const samePosition=(a,b)=>a.x===b.x && a.y===b.y && a.elevation===b.elevation;
-export function movementError(zone, from, to, combat) {
-  if(zone.moveRange>0 && Math.hypot(to.x-from.x,to.y-from.y,to.z-from.z)>zone.moveRange+1e-6)
+export function movementError(zone, from, to, combat, via=[]) {
+  if(zone.moveRange>0 && routeLength([from,...via,to])>zone.moveRange+1e-6)
     return `模板每次最多移動 ${zone.moveRange} 呎。`;
   if(!zone.moveAction || !combat) return;
   if(combat.combatant?.token?.uuid!==zone.sourceUuid) return "只能在施放者自己的回合移動模板。";
@@ -79,10 +79,10 @@ export function installTemplateHooks({live,currentCombat,appeared,swept,warn}) {
     const error=moveError(template,row,from,to,combat);
     if(error || !game.users.activeGM) {ui.notifications.warn(error??"需要一位 GM 在線。");return false;}
     foundry.utils.setProperty(change,`flags.${ID}.moveRequest`,{id:foundry.utils.randomID(),from,to,turn,revision,
-      mode:plan?.mode??row.zone.moveMode??"path",selection:plan?.selection??null});
+      mode:plan?.mode??row.zone.moveMode??"path",selection:plan?.selection??null,via:[]});
   });
   async function confirmMove(template,request,user,row,reasons) {
-    const key=JSON.stringify([template.uuid,request.turn,request.revision,user.id]);
+    const key=JSON.stringify([template.uuid,request.id]);
     if(pendingPrompts.has(key)) return;
     pendingPrompts.add(key);
     try {
@@ -100,14 +100,20 @@ export function installTemplateHooks({live,currentCombat,appeared,swept,warn}) {
   }
   async function applyMove(template,request,userId,approved=[]) {
     const row=templateRow(template), user=game.users.get(userId);
-    if(!row || !template.parent.templates.has(template.id) || !live(row.effect,row.zone) || !user?.active ||
+    if(!row || template.getFlag(ID,"moveRequest")?.id!==request.id ||
+      !template.parent.templates.has(template.id) || !live(row.effect,row.zone) || !user?.active ||
       !(user.isGM || template.testUserPermission(user,"OWNER"))) return;
     const {from,to}=request, combat=currentCombat(template.parent);
     if(!to || !from || ![to.x,to.y,to.elevation].every(Number.isFinite) || !samePosition(from,template) ||
       request.revision!==(template.getFlag(ID,"moveRevision")??0) || !["path","end"].includes(request.mode) ||
       (request.selection!=null && !Array.isArray(request.selection)) ||
       request.turn!==(combat?turnKey(combat,combat.current):null)) return;
-    const error=moveError(template,row,from,to,combat);
+    // Older requests and ordinary document updates describe one straight segment.
+    const via=request.via??[];
+    if(!Array.isArray(via) || via.some(p=>!p || ![p.x,p.y,p.elevation].every(Number.isFinite))) return;
+    const points=[from,...via,to].map(p=>templatePoint(template,row.zone,p));
+    if(!routeLength(points)) return;
+    const error=movementError(row.zone,points[0],points.at(-1),combat,points.slice(1,-1));
     if(error) return ui.notifications.warn(error);
     const moveTurn=combat && row.zone.moveAction ? request.turn : null;
     const midi=game.modules.get("midi-qol")?.active;
@@ -120,8 +126,8 @@ export function installTemplateHooks({live,currentCombat,appeared,swept,warn}) {
     }
     await template.update({...position(to),[`flags.${ID}.moveTurn`]:moveTurn,
       [`flags.${ID}.moveRevision`]:request.revision+1,[`flags.${ID}.-=moveRequest`]:null},{zoneMove:true});
-    if(combat && canvas.scene?.id===template.parent.id) swept(row,templatePoint(template,row.zone,from),
-      templatePoint(template,row.zone,to),request.turn,request.mode,request.selection && new Set(request.selection));
+    if(combat && canvas.scene?.id===template.parent.id) swept(row,points,request.turn,request.mode,
+      request.selection && new Set(request.selection));
     if(moveTurn && midi && !midiSpent) await row.source.actor.setFlag("midi-qol","actions.action",true);
   }
   Hooks.on("updateMeasuredTemplate",(template,change,options,userId)=>{

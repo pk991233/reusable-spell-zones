@@ -63,8 +63,12 @@ async function pickPoint(scene, elevation, source, config, signal, movement) {
     return {x: Math.round(point.x), y: Math.round(point.y)};
   }
 
+  function showPoint(point) {
+    movePreview(preview,point);
+    movement?.measure?.(point);
+  }
   function refresh() {
-    if (preview && (!movement || lastPointer)) movePreview(preview, position(lastPointer));
+    if (preview && (!movement || lastPointer)) showPoint(position(lastPointer));
   }
   function move(event) {
     if (movement && (event.target !== board || (pressed && event.pointerId !== pressed.id))) return;
@@ -102,7 +106,7 @@ async function pickPoint(scene, elevation, source, config, signal, movement) {
     event.stopImmediatePropagation();
     const icon = movement.template.object?.controlIcon;
     const screen = screenPosition(event);
-    const onHandle = icon?.visible && icon.getBounds().contains(screen.x, screen.y);
+    const onHandle = !movement.continuing && icon?.visible && icon.getBounds().contains(screen.x, screen.y);
     pressed = {id: event.pointerId, x: event.clientX, y: event.clientY, onHandle};
     move(event);
   }
@@ -116,12 +120,12 @@ async function pickPoint(scene, elevation, source, config, signal, movement) {
     // Clicking the handle can start aiming. A drag from it uses the release coordinates.
     if (start.onHandle && Math.hypot(event.clientX-start.x, event.clientY-start.y) < 4) {
       lastPointer = undefined;
-      movePreview(preview, movement.from);
+      showPoint(movement.from);
       return;
     }
     shiftKey = event.shiftKey;
     const endpoint = position(event);
-    movePreview(preview, endpoint);
+    showPoint(endpoint);
     if (endpoint.x !== movement.from.x || endpoint.y !== movement.from.y) resolvePick({endpoint,free:!!shiftKey});
   }
   const teardown = Hooks.on("canvasTearDown", cancel);

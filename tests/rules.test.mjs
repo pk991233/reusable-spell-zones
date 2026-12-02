@@ -1,14 +1,41 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {confirmWoodlandSave,setupInterface} from "../scripts/interface.mjs";
-import {ID,entry,within,body,sourceBody,presetKey,turnKey,configFor,PRESETS,moveCovers} from "../scripts/rules.mjs";
+import {ID,entry,within,body,sourceBody,presetKey,turnKey,configFor,PRESETS,moveCovers,routeCovers,routeLength} from "../scripts/rules.mjs";
 import {installTemplateHooks,movementError,movementWarnings,templatePoint} from "../scripts/templates.mjs";
 import {installZoneAttacks} from "../scripts/zone-attacks.mjs";
 import {inferDescription,planActivities} from "../scripts/description.mjs";
-import {destination,movementDestination} from "../scripts/movement-ui.mjs";
+import {destination,movementDestination,trimRoute} from "../scripts/movement-ui.mjs";
 import {resolveActivity} from "../scripts/activities.mjs";
 import {choosePoint} from "../scripts/placement.mjs";
 const point=(x,y=0,z=0)=>({x,y,z,rx:0,ry:0});
+test("bent routes use the whole budget, sweep each leg and never cut across the corner",()=>{
+  const route=[point(0),point(20),point(20,30)];
+  assert.equal(routeLength(route),50);
+  assert.ok(movementError({moveRange:45},route[0],route[2],null,[route[1]]));
+  for(const [target,path,end] of [[point(18),true,false],[point(20,28),true,true],
+    [point(10,15),false,false],[point(0),false,false]]) {
+    assert.equal(routeCovers(route,target,2,"path"),path);
+    assert.equal(routeCovers(route,target,2,"end"),end);
+  }
+  // Being inside at a waypoint is not a new entry until the template has left.
+  assert.equal(routeCovers([point(0),point(1),point(8)],point(0),2,"path"),false);
+  assert.equal(routeCovers([point(0),point(8),point(0),point(8)],point(0),2,"path"),true);
+  const loop=[point(0),point(20),point(0)];
+  assert.equal(routeLength(loop),40);
+  assert.ok(routeCovers(loop,point(19),2,"path"));
+  assert.ok(!routeCovers(loop,point(19),2,"end"));
+});
+test("editing the cumulative distance truncates the chosen leg and preserves earlier waypoints",t=>{
+  const prior=globalThis.canvas;
+  t.after(()=>{globalThis.canvas=prior;});
+  globalThis.canvas={grid:{isGridless:true}};
+  const path=[[0,0],[400,0],[400,600]].map(([x,y])=>({x,y,elevation:5,free:true}));
+  assert.deepEqual(trimRoute(path,20,0.05),path.slice(0,2));
+  assert.deepEqual(trimRoute(path,35,0.05),[...path.slice(0,2),{...path[2],y:300}]);
+  assert.deepEqual(trimRoute(path,15,0.05),[path[0],{...path[1],x:300}]);
+  assert.deepEqual(trimRoute(path,50,0.05),path);
+});
 test("only the latest placement remains active, with matching metric radius and position", {timeout:2000}, async t => {
   const drawn=[], hooks=new Map(), board=new EventTarget();
   board.getBoundingClientRect=()=>({left:20,top:30,width:400,height:300});

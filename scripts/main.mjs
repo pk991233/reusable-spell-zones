@@ -1,5 +1,5 @@
 import { sees } from "./visibility.mjs";
-import { ID, body, creatureKey, entry, moveCovers, sourceBody, turnKey, within } from "./rules.mjs";
+import { ID, body, creatureKey, entry, routeCovers, sourceBody, turnKey, within } from "./rules.mjs";
 import { confirmWoodlandSave, configure, setupInterface } from "./interface.mjs";
 import { installCastHooks, resolveActivity } from "./activities.mjs";
 import {installTemplateHooks,templatePoint,templateRow} from "./templates.mjs";
@@ -135,16 +135,16 @@ function appeared(row) {
   const key=combat?turnKey(combat,combat.current):`appear/${row.effect.uuid}`;
   for(const target of scene.tokens) if(within(center(row),body(target),row.zone.radius)) enqueue(row,target,key);
 }
-function moveCandidates(row,from,to,key,mode) {
+function moveCandidates(row,points,key,mode) {
   if(!key || !row.zone.events.includes("sweep")) return [];
   const history=row.effect.getFlag(ID,"ledger")??[];
   return row.template.parent.tokens.filter(target=>eligible(row,target) &&
     hasAllowance(history,key,creatureKey(target),row.zone.limit) &&
-    moveCovers(from,to,body(target),row.zone.radius,mode) &&
+    routeCovers(points,body(target),row.zone.radius,mode) &&
     ((row.zone.preset??row.zone.traits)!=="woodland" || sees(row.source,target)));
 }
-function swept(row,from,to,key,mode,selection) {
-  const targets=moveCandidates(row,from,to,key,mode).filter(t=>!selection || selection.has(t.id));
+function swept(row,points,key,mode,selection) {
+  const targets=moveCandidates(row,points,key,mode).filter(t=>!selection || selection.has(t.id));
   if(targets.length) resolution=resolution.then(()=>trigger(row,targets,key)).catch(warn);
 }
 function moved(token,movement) {

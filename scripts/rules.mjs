@@ -68,9 +68,17 @@ export function distanceSquared(a, b, radius=0) {
 }
 export const within = (a,b,r) => distanceSquared(a,b,r) <= r*r + 1e-7;
 export function moveCovers(from,to,target,radius,mode="path") {
-  if(within(to,target,radius)) return true;
-  if(mode==="end") return false;
-  return !!entry(from,to,target,radius);
+  return routeCovers([from,to],target,radius,mode);
+}
+export function routeCovers(points,target,radius,mode) {
+  if(within(points.at(-1),target,radius)) return true;
+  return mode==="path" && points.slice(1).some((p,i)=>entry(points[i],p,target,radius));
+}
+export function routeLength(points) {
+  return points.slice(1).reduce((sum,p,i)=>{
+    const from=points[i];
+    return sum+Math.hypot(p.x-from.x,p.y-from.y,(p.z??0)-(from.z??0));
+  },0);
 }
 export function interpolate(a,b,t) {
   return { ...a, x:a.x+(b.x-a.x)*t, y:a.y+(b.y-a.y)*t, z:a.z+(b.z-a.z)*t };
