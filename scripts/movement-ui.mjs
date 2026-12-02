@@ -175,12 +175,12 @@ async function reviewMove(row,{points,scale,turn,preview,ruler,budget,mode:initi
           if(!listed.length) list.textContent=turn?"沒有符合觸發條件的目標。":"目前在戰鬥外，這次只移動模板。";
           const add=form.querySelector('button[data-action="waypoint"]');
           add.disabled=!valid || !actual || remaining<scale-1e-7;
-          status.textContent=`累計 ${display(actual)} 呎${Number.isFinite(budget)?`，剩餘 ${display(Math.max(0,remaining))} 呎`:"，移動距離不限"}。${add.disabled?"可在此停下。":"停在這裡，或增加停靠點後繼續選位置。"}`;
+          status.textContent=`累計 ${display(actual)} 呎${Number.isFinite(budget)?`，剩餘 ${display(Math.max(0,remaining))} 呎`:"，移動距離不限"}。${add.disabled?"可在此停下。":"選擇「繼續移動」可指定下一個位置。"}`;
         }
         distance.addEventListener("input",refresh);mode.addEventListener("change",refresh);refresh();
       },
       buttons:[{action:"stop",label:"停在這裡並確認移動",icon:"fa-solid fa-check",default:true,callback:result("stop")},
-        {action:"waypoint",label:"增加停靠點",icon:"fa-solid fa-route",callback:result("waypoint")}]});
+        {action:"waypoint",label:"繼續移動",icon:"fa-solid fa-route",callback:result("waypoint")}]});
   } finally {
     Hooks.off("destroyMeasuredTemplate",destroyed);
   }
