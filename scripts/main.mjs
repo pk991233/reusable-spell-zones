@@ -144,9 +144,14 @@ function moveCandidates(row,points,key,mode) {
     routeCovers(points,body(target),row.zone.radius,mode) &&
     ((row.zone.preset??row.zone.traits)!=="woodland" || sees(row.source,target)));
 }
-function swept(row,points,key,mode,selection) {
-  const targets=moveCandidates(row,points,key,mode).filter(t=>!selection || selection.has(t.id));
-  if(targets.length) resolution=resolution.then(()=>trigger(row,targets,key)).catch(warn);
+function swept(row,points,key,mode,selection,arrival) {
+  if(!row.zone.events.includes("sweep") || selection?.size===0) return;
+  resolution=resolution.then(async()=>{
+    await arrival;
+    if(!gm() || !live(row.effect,row.zone) || canvas.scene?.id!==row.template.parent.id) return;
+    const targets=moveCandidates(row,points,key,mode).filter(t=>!selection || selection.has(t.id));
+    if(targets.length) await trigger(row,targets,key);
+  }).catch(warn);
 }
 function moved(token,movement) {
   if(!gm() || token.parent.id!==canvas.scene?.id) return;

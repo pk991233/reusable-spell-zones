@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import "./locale-fixture.mjs";
 import {confirmWoodlandSave,setupInterface} from "../scripts/interface.mjs";
 import {ID,entry,within,body,sourceBody,presetKey,turnKey,configFor,PRESETS,moveCovers,routeCovers,routeLength} from "../scripts/rules.mjs";
+import {animateTemplateMove,stopTemplateAnimation} from "../scripts/movement-animation.mjs";
 import {installTemplateHooks,movementError,movementWarnings,templatePoint} from "../scripts/templates.mjs";
 import {installZoneAttacks} from "../scripts/zone-attacks.mjs";
 import {inferDescription,planActivities} from "../scripts/description.mjs";
@@ -10,6 +11,60 @@ import {destination,movementDestination,trimRoute} from "../scripts/movement-ui.
 import {resolveActivity} from "../scripts/activities.mjs";
 import {choosePoint} from "../scripts/placement.mjs";
 const point=(x,y=0,z=0)=>({x,y,z,rx:0,ry:0});
+
+test("confirmed templates animate the outline and grid highlight through turns, including a return to the origin",async t=>{
+  let time=0, frame, timeout;
+  t.mock.method(performance,"now",()=>time);
+  t.mock.method(globalThis,"setTimeout",callback=>{timeout=callback;return 1;});
+  t.mock.method(globalThis,"clearTimeout",()=>{timeout=null;});
+  const ticker={add:cb=>{frame=cb;},remove:()=>{frame=null;}};
+  function vector(x=0,y=0) {
+    return {x,y,set(a,b){this.x=a;this.y=b;},clone(){return {x:this.x,y:this.y};},
+      copyFrom(p){this.set(p.x,p.y);}};
+  }
+  const scene={id:"map",grid:{size:100}};
+  const route=[{x:0,y:0},{x:100,y:0},{x:100,y:100},{x:100,y:0},{x:0,y:0}];
+  const highlight={pivot:vector(2,3)};
+  const object={isVisible:true,position:vector(),pivot:vector(),highlightGrid(){}};
+  const doc={x:0,y:0,parent:scene,object};object.document=doc;
+  for(const [name,value] of Object.entries({
+    canvas:{ready:true,scene,app:{ticker},interface:{grid:{getHighlightLayer:()=>highlight}}},
+    game:{},matchMedia:()=>({matches:false})
+  })) {
+    const old=Object.getOwnPropertyDescriptor(globalThis,name);
+    t.after(()=>old?Object.defineProperty(globalThis,name,old):delete globalThis[name]);
+    Object.defineProperty(globalThis,name,{configurable:true,writable:true,value});
+  }
+  let arrived=false;
+  const done=animateTemplateMove(doc,1,route);
+  done.then(()=>{arrived=true;});
+  assert.equal(animateTemplateMove(doc,1,route),done);
+  for(const [at,x,y] of [[125,50,0],[250,100,0],[375,100,50],[500,100,100],[875,50,0]]) {
+    time=at;frame();
+    assert.deepEqual([object.position.x-object.pivot.x,object.position.y-object.pivot.y],[x,y]);
+    assert.deepEqual([highlight.pivot.x,highlight.pivot.y],[2-x,3-y]);
+    assert.deepEqual([doc.x,doc.y],[0,0]);
+    assert.equal(arrived,false);
+  }
+  timeout(); // Background tabs may stop ticking.
+  await done;
+  assert.equal(arrived,true);
+  assert.deepEqual([object.pivot.x,highlight.pivot.x,highlight.pivot.y],[0,2,3]);
+  assert.equal(frame,null);
+  assert.equal(animateTemplateMove(doc,1,route),done);
+
+  const next=animateTemplateMove(doc,2,route);
+  assert.notEqual(next,done);
+  stopTemplateAnimation(object);
+  await next;
+  assert.equal(timeout,null);
+  object.isVisible=false;
+  const hidden=animateTemplateMove(doc,3,route);
+  assert.equal(frame,null);
+  timeout();
+  await hidden;
+});
+
 test("bent routes use the whole budget, sweep each leg and never cut across the corner",()=>{
   const route=[point(0),point(20),point(20,30)];
   assert.equal(routeLength(route),50);
@@ -363,7 +418,7 @@ test("a template move checks distance and ownership of the turn and offers timin
   assert.equal(move(point(100),{zone:{moveRange:0}}),undefined);
 });
 test("retries delivered as id-only changes confirm on the mover and recheck the turn",async t=>{
-  const hooks=new Map(), prompts=[], applied=[], sweeps=[];
+  const hooks=new Map(), prompts=[], applied=[], optionsSeen=[], sweeps=[];
   const user={id:"player",active:true}, state={round:2,combatantId:"Caster",turn:0};
   const combat={id:"fight",...state,current:state,combatant:{token:{uuid:"source"}}};
   const scene={id:"map",grid:{size:100,distance:5},templates:new Map()};
@@ -371,7 +426,7 @@ test("retries delivered as id-only changes confirm on the mover and recheck the 
   const flags={effect:"effect",moveTurn:turnKey(combat,state)};
   const template={id:"area",uuid:"template",parent:scene,x:0,y:0,elevation:0,
     getFlag:(_,k)=>flags[k],unsetFlag:(_,k)=>delete flags[k],testUserPermission:u=>u===user,
-    update:changes=>applied.push(changes)};
+    update:(changes,options)=>{applied.push(changes);optionsSeen.push(options);}};
   scene.templates.set(template.id,template);
   const docs={effect:{getFlag:()=>zone},source:{actor:{}}};
   const gm={id:"gm",isGM:true,isActiveGM:true};
@@ -396,7 +451,8 @@ test("retries delivered as id-only changes confirm on the mover and recheck the 
   };
   const tick=()=>new Promise(resolve=>setImmediate(resolve));
   async function submit(id) {
-    flags.moveRequest={id,revision:0,turn:flags.moveTurn,mode:"path",from:{x:0,y:0,elevation:0},to:{x:80,y:0,elevation:0}};
+    flags.moveRequest={id,revision:0,turn:flags.moveTurn,mode:"path",from:{x:0,y:0,elevation:0},
+      via:[{x:40,y:100,elevation:0}],to:{x:80,y:0,elevation:0}};
     hooks.get("updateMeasuredTemplate")(template,{flags:{[ID]:{moveRequest:{id}}}},{},user.id);
     await tick();
     const prompt=prompts.shift();
@@ -418,6 +474,8 @@ test("retries delivered as id-only changes confirm on the mover and recheck the 
   (await submit("retry")).resolve(true);
   await tick();
   assert.deepEqual(applied.map(move=>move.x),[80]);
+  assert.equal(optionsSeen[0].zoneMove,true);
+  assert.deepEqual(optionsSeen[0].zoneRoute.map(p=>[p.x,p.y]),[[0,0],[40,100],[80,0]]);
   assert.equal(sweeps.length,1);
   assert.deepEqual(errors,[]);
 });

@@ -1,6 +1,7 @@
 import {ID, feetPerUnit, routeLength, turnKey} from "./rules.mjs";
 import {t} from "./i18n.mjs";
 import {esc} from "./interface.mjs";
+import {animateTemplateMove,pendingTemplateAnimation,stopTemplateAnimation} from "./movement-animation.mjs";
 
 const confirmMoveQuery = ID + ".confirmMove";
 const allowedWarnings = new Set(["move.BeforeNextTurn","move.ActionUsed"]);
@@ -111,6 +112,11 @@ export function installTemplateHooks({live,currentCombat,appeared,swept,warn}) {
     } finally {pendingPrompts.delete(key);}
   }
   async function applyMove(template,request,userId,approved=[]) {
+    const previous=pendingTemplateAnimation(template);
+    if(previous) {
+      previous.then(()=>schedule(()=>applyMove(template,request,userId,approved)));
+      return;
+    }
     const row=templateRow(template), user=game.users.get(userId);
     if(!row || template.getFlag(ID,"moveRequest")?.id!==request.id ||
       !template.parent.templates.has(template.id) || !live(row.effect,row.zone) || !user?.active ||
@@ -123,7 +129,8 @@ export function installTemplateHooks({live,currentCombat,appeared,swept,warn}) {
     // Older requests and ordinary document updates describe one straight segment.
     const via=request.via??[];
     if(!Array.isArray(via) || via.some(p=>!p || ![p.x,p.y,p.elevation].every(Number.isFinite))) return;
-    const points=[from,...via,to].map(p=>templatePoint(template,row.zone,p));
+    const route=[from,...via,to];
+    const points=route.map(p=>templatePoint(template,row.zone,p));
     if(!routeLength(points)) return;
     const error=movementError(row.zone,points[0],points.at(-1),combat,points.slice(1,-1));
     if(error) return ui.notifications.warn(error);
@@ -136,20 +143,29 @@ export function installTemplateHooks({live,currentCombat,appeared,swept,warn}) {
       confirmMove(template,request,user,row,reasons).catch(warn);
       return;
     }
+    const revision=request.revision+1;
     await template.update({...position(to),[`flags.${ID}.moveTurn`]:moveTurn,
-      [`flags.${ID}.moveRevision`]:request.revision+1,[`flags.${ID}.-=moveRequest`]:null},{zoneMove:true});
+      [`flags.${ID}.moveRevision`]:revision,[`flags.${ID}.-=moveRequest`]:null},{zoneMove:true,zoneRoute:route});
+    const arrival=animateTemplateMove(template,revision,route);
     if(combat && canvas.scene?.id===template.parent.id) swept(row,points,request.turn,request.mode,
-      request.selection && new Set(request.selection));
+      request.selection && new Set(request.selection),arrival);
     if(moveTurn && midi && !midiSpent) await row.source.actor.setFlag("midi-qol","actions.action",true);
   }
   Hooks.on("updateMeasuredTemplate",(template,change,options,userId)=>{
-    if(options.zoneMove || !game.user.isActiveGM) return;
+    if(options.zoneMove) {
+      const revision=template.getFlag(ID,"moveRevision");
+      if(game.users.get(userId)?.isGM && Number.isInteger(revision) && Array.isArray(options.zoneRoute))
+        animateTemplateMove(template,revision,options.zoneRoute);
+      return;
+    }
+    if(!game.user.isActiveGM) return;
     const id=foundry.utils.getProperty(change,`flags.${ID}.moveRequest.id`);
     if(!id) return;
     // Foundry can emit only the new id when the operator retries the same destination.
     const request=foundry.utils.deepClone(template.getFlag(ID,"moveRequest"));
     if(request?.id===id) schedule(()=>applyMove(template,request,userId));
   });
+  Hooks.on("destroyMeasuredTemplate",stopTemplateAnimation);
   Hooks.on("createMeasuredTemplate",template=>{
     if(!game.user.isActiveGM) return;
     const row=templateRow(template);
