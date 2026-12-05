@@ -1,13 +1,13 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import "./locale-fixture.mjs";
-import {ID,choosesExemptions,configFor,needsTemplate,presetKey,selectedMoveTargets} from "../scripts/rules.mjs";
+import {ID,asksForSave,choosesExemptions,configFor,needsTemplate,presetKey,selectedMoveTargets} from "../scripts/rules.mjs";
 import {castChoices} from "../scripts/interface.mjs";
 import {inferDescription,planActivities} from "../scripts/description.mjs";
 import {endZone,expiryTracker,isEnding} from "../scripts/lifecycle.mjs";
 import {reviewMove} from "../scripts/movement-ui.mjs";
 import {installTemplateHooks} from "../scripts/templates.mjs";
-import {guardianAuras,syncGuardianSlow} from "../scripts/guardian-aura.mjs";
+import {followAuras,syncGuardianSlow} from "../scripts/guardian-aura.mjs";
 
 function globalFor(context,key,value) {
   const old=Object.getOwnPropertyDescriptor(globalThis,key);
@@ -42,11 +42,16 @@ test("cast exemptions are independent of traits with backward compatible guardia
   const item=(name,flag)=>({type:"spell",name,system:{activities:{contents:[]}},getFlag:()=>flag});
   for(const [name,defaultValue] of [["Spirit Guardians",true],["Conjure Woodland Beings",false],["Rain of Fire",false]]) {
     assert.equal(choosesExemptions(configFor(item(name))),defaultValue);
+    assert.equal(asksForSave(configFor(item(name))),name==="Conjure Woodland Beings");
+    for(const value of [true,false]) assert.equal(asksForSave(configFor(item(name,{mode:"auto",askForSave:value}))),value);
     for(const value of [true,false]) assert.equal(choosesExemptions(configFor(item(name,{mode:"auto",chooseExempt:value}))),value);
   }
   assert.equal(choosesExemptions({mode:"custom",traits:"guardians"}),true);
   assert.equal(choosesExemptions({mode:"custom",traits:"guardians",chooseExempt:false}),false);
   assert.equal(choosesExemptions({mode:"custom",traits:"woodland"}),false);
+  assert.equal(asksForSave({traits:"woodland"}),true);
+  assert.equal(asksForSave({traits:"woodland",askForSave:false}),false);
+  assert.equal(asksForSave({traits:"guardians",askForSave:true}),true);
 });
 
 test("casting prechecks only this item's visible creatures and deduplicates linked tokens",async context=>{
@@ -73,7 +78,7 @@ test("casting prechecks only this item's visible creatures and deduplicates link
   assert.equal(calls,3);
 });
 
-test("guardian circles rebuild from current effects and stay attached without creating another rules source",context=>{
+test("all following areas draw their own footprint and stay attached without creating another rules source",context=>{
   const scene={grid:{size:100,distance:5,units:"ft"}};
   globalFor(context,"canvas",{ready:true,scene});
   globalFor(context,"game",{user:{isGM:false}});
@@ -84,6 +89,7 @@ test("guardian circles rebuild from current effects and stay attached without cr
     lineStyle(){return this;}
     beginFill(){return this;}
     drawCircle(x,y,r){this.radius=r;return this;}
+    drawRoundedRect(...bounds){this.bounds=bounds;return this;}
     endFill(){return this;}
     destroy(){this.destroyed=true;this.parent=null;}
   }
@@ -92,7 +98,7 @@ test("guardian circles rebuild from current effects and stay attached without cr
   const source={parent:scene,object:placeable(),width:1,height:1,x:100,y:200};
   const zone={anchor:"follow",preset:"guardians",radius:15};
   let rows=[{source,zone,effect:{uuid:"cast"}}];
-  const auras=guardianAuras(()=>rows);
+  const auras=followAuras(()=>rows);
   auras.refresh();auras.refresh();
   assert.equal(graphics.length,1);
   assert.equal(graphics[0].eventMode,"none");
@@ -110,7 +116,10 @@ test("guardian circles rebuild from current effects and stay attached without cr
   auras.refresh();assert.equal(graphics[3].parent,source.object);
   rows=[];auras.refresh();assert.ok(graphics[3].destroyed);
   rows=[{source,zone:{...zone,anchor:"fixed"},effect:{uuid:"fixed"}},{source,zone:{...zone,preset:"woodland"},effect:{uuid:"woodland"}}];
-  auras.refresh();assert.equal(graphics.length,4);
+  auras.refresh();assert.equal(graphics.length,5);assert.equal(graphics[4].radius,400);
+  rows.push({source,zone:{anchor:"follow",radius:10},effect:{uuid:"custom"}});
+  auras.refresh();assert.deepEqual(graphics[5].bounds,[-250,-200,500,400,200]);
+  rows=[];auras.refresh();assert.ok(graphics[4].destroyed && graphics[5].destroyed);
 });
 
 test("preset aliases must match the complete name or a stable identifier",()=>{
@@ -118,6 +127,7 @@ test("preset aliases must match the complete name or a stable identifier",()=>{
   for(const [name,key] of [
     ["火焰之雨Rain of Fire","rain"],["Rain of Fire（火焰之雨）","rain"],
     ["靈體守衛 Spirit Guardians (2024)","guardians"],["咒喚林地精群","woodland"],
+    ["咒喚靈地精群","woodland"],
     ["強化靈體守衛 Greater Spirit Guardians",undefined],["火焰之雨護盾 Rain of Fire Shield",undefined],
     ["雨幕 Rain of Fire",undefined],["Rain of Fire 2",undefined]
   ]) assert.equal(presetKey({...spell,name}),key,name);

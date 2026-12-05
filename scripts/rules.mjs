@@ -9,7 +9,7 @@ export const EVENTS = {
 };
 export const PRESETS = {
   guardians: { get name() { return t("zone.SpiritGuardians"); }, aliases: ["spiritguardians", "靈體守衛", "灵体卫士", "靈體衛士", "灵体守卫"], radius: 15, base: 3, dice: 3 },
-  woodland: { get name() { return t("zone.ConjureWoodlandBeings"); }, aliases: ["conjurewoodlandbeings", "咒喚林地精群", "咒唤林地精群", "召喚林地生物", "召唤林地生物"], radius: 10, base: 4, dice: 5 },
+  woodland: { get name() { return t("zone.ConjureWoodlandBeings"); }, aliases: ["conjurewoodlandbeings", "咒喚林地精群", "咒唤林地精群", "咒喚靈地精群", "咒唤灵地精群", "召喚林地生物", "召唤林地生物"], radius: 10, base: 4, dice: 5 },
   rain: { get name() { return t("zone.RainOfFire"); }, aliases:["rainoffire","火焰之雨"], radius:20, base:3, dice:3,
     save:"dex", damage:"fire", minutes:1}
 };
@@ -29,6 +29,7 @@ export function presetKey(item) {
 }
 export const creatureKey = token => token.actorLink ? token.actor?.uuid : token.uuid;
 export const choosesExemptions = config => config.chooseExempt ?? ((config.preset ?? config.traits) === "guardians");
+export const asksForSave = config => config.askForSave ?? ((config.preset ?? config.traits) === "woodland");
 export const turnKey = (combat, state) => `${combat.id}/${state.round}/${state.combatantId}`;
 export function configFor(item) {
   const custom = item.getFlag(ID, "config");
@@ -43,6 +44,7 @@ export function configFor(item) {
     moveMode:custom?.moveMode==="end"?"end":"path",moveAction:true,includeSource:true,attackAdvantage:true,hitDice:"1d6",hitType:"necrotic"} : {};
   return { preset: key, anchor: "follow", radius: PRESETS[key].radius, ...template,
     chooseExempt: custom?.chooseExempt ?? (key === "guardians"),
+    askForSave: custom?.askForSave ?? (key === "woodland"),
     events: Object.keys(EVENTS).filter(event=>event!=="appear" || key==="rain" ||
       (key==="guardians" && game.settings.get(ID,"guardiansOnCast"))),
     limit: 1, start: start?.id, repeat: activities.find(a => a.save)?.id };
@@ -56,7 +58,9 @@ export const sceneFeetPerPixel = scene => scene.grid.distance * feetPerUnit(scen
 export const needsTemplate = zone => zone.anchor==="template" || (zone.anchor==="fixed" && zone.showTemplate===true);
 
 // Distances between the nearest occupied square centers, with a circular radius and elevation.
-export function body(token, at = token) {
+// Token animation writes intermediate coordinates to the prepared document.
+// Rules use committed positions unless a movement waypoint was supplied explicitly.
+export function body(token, at = token._source ?? token) {
   const grid = token.parent.grid;
   const unit = grid.distance * feetPerUnit(token.parent), factor = sceneFeetPerPixel(token.parent);
   const w = at.width ?? token.width, h = at.height ?? token.height;
@@ -64,7 +68,7 @@ export function body(token, at = token) {
     z: (at.elevation ?? token.elevation ?? 0) * feetPerUnit(token.parent),
     rx: Math.max(0, w - 1) * unit / 2, ry: Math.max(0, h - 1) * unit / 2 };
 }
-export function sourceBody(zone, token, at = token) {
+export function sourceBody(zone, token, at = token._source ?? token) {
   const shape = body(token, at);
   if (!PRESETS[zone.preset??zone.traits] || zone.anchor !== "follow") return shape;
   // dnd5e expands an emanation's circular template by half the caster's larger dimension.

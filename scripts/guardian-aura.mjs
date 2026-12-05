@@ -27,7 +27,7 @@ export async function syncGuardianSlow(actor,wanted) {
 
 // Keep the graphic on the Token so Foundry animates and hides both together.
 // The ActiveEffect alone owns the rules; drawing a circle never triggers a save.
-export function guardianAuras(sceneZones) {
+export function followAuras(sceneZones) {
   const circles = new Map();
 
   function remove(id) {
@@ -41,14 +41,17 @@ export function guardianAuras(sceneZones) {
     const active = new Set();
     const scale = sceneFeetPerPixel(canvas.scene);
     for (const {source, effect, zone} of sceneZones(canvas.scene)) {
-      if (zone.anchor !== "follow" || (zone.preset ?? zone.traits) !== "guardians") continue;
+      if (zone.anchor !== "follow") continue;
       const token = source.object;
       if (!token || token.destroyed || (!game.user.isGM && source.hidden)) continue;
       const id = effect.uuid;
       active.add(id);
       const shape = sourceBody(zone, source);
-      const radius = (zone.radius + shape.sourceRadius) / scale;
-      const color = zone.type === "necrotic" ? 0xa67bdc : 0xe9bb58;
+      const radius = (zone.radius + (shape.sourceRadius ?? 0)) / scale;
+      const rx=shape.rx/scale, ry=shape.ry/scale;
+      const trait=zone.preset ?? zone.traits;
+      const color = trait==="guardians" ? (zone.type==="necrotic" ? 0xa67bdc : 0xe9bb58)
+        : trait==="woodland" ? 0x60b97b : 0x648abc;
       let circle = circles.get(id);
       if (circle?.graphic.parent !== token || circle.graphic.destroyed) {
         remove(id);
@@ -58,8 +61,13 @@ export function guardianAuras(sceneZones) {
         circles.set(id, circle);
       }
       circle.graphic.position.set(source.width * canvas.scene.grid.size / 2, source.height * canvas.scene.grid.size / 2);
-      if (circle.radius === radius && circle.color === color) continue;
-      circle.graphic.clear().lineStyle(2, color, 0.9).beginFill(color, 0.09).drawCircle(0, 0, radius).endFill();
+      if (circle.radius === radius && circle.color === color && circle.rx===rx && circle.ry===ry) continue;
+      const graphic=circle.graphic.clear().lineStyle(2, color, 0.9).beginFill(color, 0.09);
+      if (rx || ry) graphic.drawRoundedRect(-rx-radius,-ry-radius,2*(rx+radius),2*(ry+radius),radius);
+      else graphic.drawCircle(0,0,radius);
+      graphic.endFill();
+      circle.rx=rx;
+      circle.ry=ry;
       circle.radius = radius;
       circle.color = color;
     }

@@ -1,23 +1,26 @@
 import {t, translationCredit} from "./i18n.mjs";
 import {choosePoint} from "./placement.mjs";
-import { ID, PRESETS, EVENTS, choosesExemptions, configFor, creatureKey, presetKey } from "./rules.mjs";
+import { ID, PRESETS, EVENTS, asksForSave, choosesExemptions, configFor, creatureKey, presetKey } from "./rules.mjs";
 import {inferDescription,plainDescription,planActivities} from "./description.mjs";
 
 export const esc = value => String(value ?? "").replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const option = (value,label,chosen) => `<option value="${esc(value)}" ${value===chosen?"selected":""}>${esc(label)}</option>`;
 const field = (label,input) => `<label class="form-group"><span>${esc(label)}</span>${input}</label>`;
 const dialog = () => foundry.applications.api.DialogV2;
-const woodlandQuery = ID + ".confirmWoodlandSave";
+const saveQuery = ID + ".confirmWoodlandSave"; // Keep the registered Foundry query ID.
 
-function showWoodlandPrompt({name, source, target}) {
+function showSavePrompt({name, source, target, ability}) {
+  const label=CONFIG.DND5E?.abilities?.[ability]?.label;
+  const question=label ? t("ui.askAbilitySave",{source,target,ability:game.i18n.localize(label)})
+    : t("ui.askTargetSave",{source,target});
   return dialog().confirm({
     window: {title: name},
-    content: `<p>${esc(t("ui.woodlandSave", {source, target}))}</p>`,
+    content: `<p>${esc(question)}</p>`,
     defaultYes: false, rejectClose: false
   });
 }
 export function setupInterface(onChange) {
-  CONFIG.queries[woodlandQuery] = showWoodlandPrompt;
+  CONFIG.queries[saveQuery] = showSavePrompt;
   for (const [key, preset] of Object.entries(PRESETS)) game.settings.register(ID,key,{
     get name() { return t(key === "rain" ? "ui.preset" : "ui.preset2024", {name: preset.name}); },
     scope:"world", config:true, type:Boolean, default:true, onChange
@@ -65,8 +68,13 @@ async function editConfiguration(item) {
     field(t("ui.anchor"),select("anchor",[["",t("ui.chooseAnchor")],["follow",t("ui.follow")],["fixed",t("ui.fixed")],["template",t("ui.template")]],config.anchor??"follow")),
     field(t("ui.radius"),`<input type="number" name="radius" min="0.1" step="any" required value="${Number(config.radius)||10}">`),
     field(t("ui.limit"),`<input type="number" name="limit" min="1" step="1" required value="${Number(config.limit)||1}">`),
-    ...Object.entries(EVENTS).map(([k,label])=>field(label,`<input type="checkbox" name="${k}" ${eventList.includes(k)?"checked":""}>`)),
+    `<fieldset><legend>${esc(t("ui.triggerTimes"))}</legend>`,
+    `<p class="hint">${esc(t("ui.triggerLimitHint"))}</p>`,
+    ...Object.entries(EVENTS).map(([key,label])=>field(label,toggle(key,eventList.includes(key)))+
+      `<p class="hint">${esc(t("ui.triggerHint."+key))}</p>`),
+    '</fieldset>',
     field(t("ui.chooseExempt"),toggle("chooseExempt",choosesExemptions(config))),
+    field(t("ui.askForSave"),toggle("askForSave",asksForSave(config))),
     field(t("ui.traits"),select("traits",[["",t("ui.noTraits")],["guardians",t("ui.guardiansTraits")],["woodland",t("ui.woodlandTraits")]],config.traits??config.preset??"")),
     `<details ${config.castDuration?"open":""}><summary>${esc(t("ui.duration"))}</summary>`,
     field(t("ui.overrideDuration"),toggle("overrideDuration",!!config.castDuration)),
@@ -95,6 +103,7 @@ async function editConfiguration(item) {
       const el=name=>form.elements.namedItem(name);
       const validate=()=>{
         const custom=el("mode").value==="custom";
+        for(const key of Object.keys(EVENTS)) el(key).disabled=!custom;
         const fixed=el("anchor").value==="fixed";
         el("showTemplate").closest("label").hidden=!fixed;
         for(const key of ["moveRange","moveMode","moveAction"]) el(key).closest("label").hidden=fixed;
@@ -123,6 +132,7 @@ async function editConfiguration(item) {
             includeSource:true,attackKind:"spell",attackAdvantage:false,hitDice:"",hitType:"necrotic",
             traits:["guardians","woodland"].includes(chosenTrait)?chosenTrait:"",
             chooseExempt:saved.chooseExempt ?? (chosenTrait==="guardians" || el("chooseExempt").checked),
+            askForSave:saved.askForSave ?? (chosenTrait==="woodland" || el("askForSave").checked),
             overrideDuration:!!parsed.duration,durationValue:parsed.duration?.value??1,
             durationUnit:parsed.duration?.units??"minute",concentration:!!parsed.duration?.concentration,...parsed.fields};
           proposed=plan.proposed;
@@ -168,7 +178,8 @@ async function editConfiguration(item) {
       });
     },ok:{label:t("ui.save")},rejectClose:false});
   if (!data) return;
-  if (data.mode!=="custom") return item.setFlag(ID,"config",{mode:data.mode,chooseExempt:!!data.chooseExempt,moveMode:data.moveMode==="end"?"end":"path"});
+  if (data.mode!=="custom") return item.setFlag(ID,"config",{mode:data.mode,chooseExempt:!!data.chooseExempt,
+    askForSave:!!data.askForSave,moveMode:data.moveMode==="end"?"end":"path"});
   const events=Object.keys(EVENTS).filter(k=>data[k]);
   if(!["follow","fixed","template"].includes(data.anchor) || !events.length) return;
   const updates={};
@@ -186,6 +197,7 @@ async function editConfiguration(item) {
   updates[`flags.${ID}.config`]={mode:"custom",start:data.start,repeat:data.repeat,anchor:data.anchor,
     showTemplate:data.anchor==="fixed" && !!data.showTemplate,
     radius:Number(data.radius),limit:Number(data.limit),events,traits:data.traits??"",chooseExempt:!!data.chooseExempt,
+    askForSave:!!data.askForSave,
     castDuration:data.overrideDuration?{value:String(data.durationValue),units:data.durationUnit,concentration:!!data.concentration}:null,
     height:Number(data.height),placementRange:Number(data.placementRange),includeSource:!!data.includeSource,
     moveRange:Number(data.moveRange),moveMode:data.moveMode==="end"?"end":"path",moveAction:!!data.moveAction,attackKind:data.attackKind,
@@ -235,7 +247,7 @@ export async function castChoices(config, source, item) {
   }
   return result;
 }
-export async function confirmWoodlandSave(zone,source,target) {
+export async function confirmZoneSave(zone,source,target) {
   let recipient = game.users.activeGM;
   if (game.settings.get(ID, "woodlandSaveController") === "player") {
     const isPlayerOwner = user => user?.active && !user.isGM && source.actor.testUserPermission(user, "OWNER");
@@ -243,6 +255,9 @@ export async function confirmWoodlandSave(zone,source,target) {
     recipient = isPlayerOwner(caster) ? caster : game.users.find(isPlayerOwner) ?? recipient;
   }
   if (!recipient) return false;
-  const message = {name: zone.name, source: source.name, target: target.name};
-  return (await (recipient.isSelf ? showWoodlandPrompt(message) : recipient.query(woodlandQuery, message))) === true;
+  const save=source.actor.items?.get(zone.itemId)?.system.activities.get(zone.repeat)?.save;
+  const abilities=Array.from(save?.ability ?? []);
+  const ability=PRESETS[zone.preset] ? (PRESETS[zone.preset].save ?? "wis") : (abilities.length===1 ? abilities[0] : undefined);
+  const message = {name:zone.name,source:source.name,target:target.name,ability};
+  return (await (recipient.isSelf ? showSavePrompt(message) : recipient.query(saveQuery,message))) === true;
 }

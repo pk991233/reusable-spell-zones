@@ -1,19 +1,19 @@
 import {expiryTracker,isEnding,setZoneFlag,worldActors} from "./lifecycle.mjs";
 import { sees } from "./visibility.mjs";
 import {loadCatalogs, registerTranslations, t, translationCredit, translationInfo} from "./i18n.mjs";
-import { ID, body, creatureKey, entry, routeCovers, sourceBody, turnKey, within, selectedMoveTargets } from "./rules.mjs";
-import { confirmWoodlandSave, configure, esc, setupInterface } from "./interface.mjs";
+import { ID, asksForSave, body, creatureKey, entry, routeCovers, sourceBody, turnKey, within, selectedMoveTargets } from "./rules.mjs";
+import { confirmZoneSave, configure, esc, setupInterface } from "./interface.mjs";
 import { installCastHooks, resolveActivity } from "./activities.mjs";
 import {installTemplateHooks,templatePoint,templateRow} from "./templates.mjs";
 import {installZoneAttacks} from "./zone-attacks.mjs";
 import {installMoveControl} from "./movement-ui.mjs";
-import {guardianAuras,syncGuardianSlow} from "./guardian-aura.mjs";
+import {followAuras,syncGuardianSlow} from "./guardian-aura.mjs";
 
 const gm=()=>game.user?.isActiveGM;
 const warn=e=>{ console.error(ID,e); ui.notifications.error(esc(t("zone.Error", {message:e.message ?? e}))); };
 const affected=new Set();
 const expiry=expiryTracker();
-const auras=guardianAuras(sceneZones);
+const auras=followAuras(sceneZones);
 let syncing=false, dirty=false, resolution=Promise.resolve();
 const activeEffect=e=>e && !e.disabled && !e.isSuppressed;
 function live(effect,zone) {
@@ -83,11 +83,11 @@ function currentCombat(scene) {
   const combat=game.combat;
   return combat?.started && (!combat.scene || combat.scene.id===scene.id) && combat.current?.combatantId ? combat : null;
 }
-function enqueue(row,target,key,contact=null,mover=null) {
-  if(!eligible(row,target)) return;
-  const visible=(row.zone.preset??row.zone.traits)!=="woodland" || sees(row.source,target,contact,mover);
-  if(!visible) return;
-  resolution=resolution.then(()=>trigger(row,[target],key)).catch(warn);
+function inSight(row,target,contact,mover) {
+  return (row.zone.preset??row.zone.traits)!=="woodland" || sees(row.source,target,contact,mover);
+}
+function enqueue(row,targets,key) {
+  if(targets.length) resolution=resolution.then(()=>trigger(row,targets,key)).catch(warn);
 }
 function hasAllowance(history,key,who,limit) {
   return history.filter(use=>use.key===key && use.who===who).length<limit;
@@ -102,7 +102,7 @@ async function trigger(row,targets,key) {
     const who=creatureKey(target);
     if(!scene.tokens.has(target.id) || seen.has(who) || !hasAllowance(history,key,who,zone.limit)) continue;
     seen.add(who);
-    if((zone.preset??zone.traits)==="woodland" && !await confirmWoodlandSave(zone,source,target)) continue;
+    if(asksForSave(zone) && !await confirmZoneSave(zone,source,target)) continue;
     confirmed.push(target);
   }
   if(!valid()) return;
@@ -128,7 +128,9 @@ function appeared(row) {
   if(scene?.id!==canvas.scene?.id) return;
   const combat=currentCombat(scene);
   const key=combat?turnKey(combat,combat.current):`appear/${row.effect.uuid}`;
-  for(const target of scene.tokens) if(within(center(row),body(target),row.zone.radius)) enqueue(row,target,key);
+  const origin=center(row);
+  const targets=scene.tokens.filter(target=>eligible(row,target) && within(origin,body(target),row.zone.radius) && inSight(row,target));
+  enqueue(row,targets,key);
 }
 function moveCandidates(row,points,key,mode) {
   if(!key || !row.zone.events.includes("sweep")) return [];
@@ -136,7 +138,7 @@ function moveCandidates(row,points,key,mode) {
   return row.template.parent.tokens.filter(target=>eligible(row,target) &&
     hasAllowance(history,key,creatureKey(target),row.zone.limit) &&
     routeCovers(points,body(target),row.zone.radius,mode) &&
-    ((row.zone.preset??row.zone.traits)!=="woodland" || sees(row.source,target)));
+    inSight(row,target));
 }
 function swept(row,points,key,mode,request,arrival) {
   if(!row.zone.events.includes("sweep")) return;
@@ -166,7 +168,7 @@ function moved(token,movement) {
       for(let i=1;i<points.length;i++) {
         const point=points[i];
         const hit=entry(path[i-1],path[i],fixed,row.zone.radius,point.action==="blink" || point.action==="teleport" || point.teleport===true);
-        if(hit) enqueue(row,target,key,hit,token);
+        if(hit && inSight(row,target,hit,token)) enqueue(row,[target],key);
       }
     }
   }
@@ -176,7 +178,8 @@ function turnChanged(combat,previous,current) {
     (current.round<previous.round || (current.round===previous.round && current.turn<=previous.turn))) return;
   const target=combat.combatants.get(previous.combatantId)?.token;
   if(!target || target.parent.id!==canvas.scene?.id) return;
-  for(const row of sceneZones(target.parent)) if(row.zone.events.includes("end") && within(center(row),body(target),row.zone.radius)) enqueue(row,target,turnKey(combat,previous));
+  for(const row of sceneZones(target.parent)) if(row.zone.events.includes("end") && within(center(row),body(target),row.zone.radius) &&
+    eligible(row,target) && inSight(row,target)) enqueue(row,[target],turnKey(combat,previous));
 }
 Hooks.once("init",()=>{
   const i18n = {t, registerTranslations, translationInfo, translationCredit};
@@ -195,6 +198,7 @@ Hooks.once("ready",()=>{
   Hooks.on("drawToken",token=>{if(!token.isPreview) auras.refresh();});
   Hooks.on("updateToken",(_token,changes)=>{
     if(["width","height","hidden","actorId","actorLink"].some(key=>key in changes)) auras.refresh();
+    if(["x","y","elevation","width","height","actorId","actorLink"].some(key=>key in changes)) requestSync();
   });
   for(const hook of ["createActiveEffect","updateActiveEffect","deleteActiveEffect"]) Hooks.on(hook,e=>{
     if(e.getFlag(ID,"zone")) auras.refresh();

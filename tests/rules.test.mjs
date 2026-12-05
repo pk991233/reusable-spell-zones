@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import "./locale-fixture.mjs";
-import {confirmWoodlandSave,setupInterface} from "../scripts/interface.mjs";
+import {confirmZoneSave,setupInterface} from "../scripts/interface.mjs";
 import {ID,entry,within,body,sourceBody,presetKey,turnKey,configFor,PRESETS,moveCovers,routeCovers,routeLength} from "../scripts/rules.mjs";
 import {animateTemplateMove,stopTemplateAnimation} from "../scripts/movement-animation.mjs";
 import {installTemplateHooks,movementError,movementWarnings,templatePoint} from "../scripts/templates.mjs";
@@ -11,6 +11,16 @@ import {destination,movementDestination,trimRoute} from "../scripts/movement-ui.
 import {resolveActivity} from "../scripts/activities.mjs";
 import {choosePoint} from "../scripts/placement.mjs";
 const point=(x,y=0,z=0)=>({x,y,z,rx:0,ry:0});
+
+test("zone geometry uses the committed token destination during animation and preserves explicit waypoints",()=>{
+  const parent={grid:{size:100,distance:5,units:"ft"}};
+  const tok={parent,x:1200,y:0,width:1,height:1,elevation:0,
+    _source:{x:100,y:200,width:2,height:1,elevation:5}};
+  const zone={anchor:"follow",preset:"guardians"};
+  assert.deepEqual(body(tok),{x:10,y:12.5,z:5,rx:2.5,ry:0});
+  assert.equal(sourceBody(zone,tok).sourceRadius,5);
+  assert.deepEqual(body(tok,{x:300,y:0,width:1,height:1,elevation:0}),point(17.5,2.5));
+});
 
 test("confirmed templates animate the outline and grid highlight through turns, including a return to the origin",async t=>{
   let time=0, frame, timeout;
@@ -556,7 +566,7 @@ test("emanation size scales once with the caster, while custom radii retain thei
   assert.ok(!within(medium,body(tokenAt(3,1,2,2)),10));
 });
 
-test("woodland sends one confirmation to the current world setting's recipient", async t => {
+test("save prompts use the activity ability and the current world setting's recipient", async t => {
   const gm = {id:"gm",isGM:true,active:true};
   const secondGM = {id:"secondGM",isGM:true,active:true};
   const owner = {id:"owner",active:true}, caster = {id:"caster",active:true};
@@ -565,7 +575,7 @@ test("woodland sends one confirmation to the current world setting's recipient",
   users.get = id => users.find(user => user.id === id);
   const owners = new Set([owner,caster]);
   const source = {name:"Druid <Ivy>", actor:{testUserPermission:(user,level)=>level==="OWNER" && owners.has(user)}};
-  const zone = {name:"Woodland",userId:caster.id}, target = {name:"Scout"};
+  const zone = {name:"Rain",preset:"rain",userId:caster.id}, target = {name:"Scout"};
   const requests = [], settings = new Map();
   let response = true;
   globalThis.game = {users,user:gm,i18n:{lang:"zh-TW"},settings:{
@@ -574,7 +584,7 @@ test("woodland sends one confirmation to the current world setting's recipient",
   }};
   const hooks=new Map();
   globalThis.Hooks = {on:(name,fn)=>hooks.set(name,fn),once:(name,fn)=>hooks.set(name,fn)};
-  globalThis.CONFIG = {queries:{}};
+  globalThis.CONFIG = {queries:{},DND5E:{abilities:{dex:{label:"Dexterity"}}}};
   globalThis.foundry = {applications:{api:{DialogV2:{confirm:async options => {
     requests.push({recipient:game.user,options});
     return response;
@@ -585,27 +595,28 @@ test("woodland sends one confirmation to the current world setting's recipient",
   for(const recipient of [owner,caster]){
     recipient.query=(key,payload)=>{
       assert.equal(key,ID+".confirmWoodlandSave");
-      assert.deepEqual(payload,{name:zone.name,source:source.name,target:target.name});
+      assert.deepEqual(payload,{name:zone.name,source:source.name,target:target.name,ability:"dex"});
       const sender=globalThis.game;
-      globalThis.game={...sender,user:recipient,i18n:{lang:languageOf(recipient)}};
+      globalThis.game={...sender,user:recipient,i18n:{lang:languageOf(recipient),localize:()=>recipient===caster?"敏捷":"Dexterity"}};
       try {return CONFIG.queries[key](structuredClone(payload));}
       finally {globalThis.game=sender;}
     };
   }
 
   setupInterface(()=>{});
+  game.i18n.localize=()=>"敏捷";
   hooks.get("setup")?.();
   const setting = settings.get(ID+".woodlandSaveController");
   assert.equal(setting.scope,"world");
   assert.equal(setting.default,"gm");
   assert.equal(setting.restricted,true);
   async function expectPrompt(recipient) {
-    assert.equal(await confirmWoodlandSave(zone,source,target),response===true);
+    assert.equal(await confirmZoneSave(zone,source,target),response===true);
     assert.equal(requests.length,1);
     const request=requests.pop();
     assert.equal(request.recipient,recipient);
     assert.equal(request.options.window.title,zone.name);
-    const expected={"zh-TW":"感知豁免嗎","zh-CN":"感知豁免吗",en:"Wisdom saving throw"};
+    const expected={"zh-TW":"敏捷豁免嗎","zh-CN":"敏捷豁免吗",en:"Dexterity saving throw"};
     assert.ok(request.options.content.includes(expected[languageOf(recipient)]));
     assert.ok(request.options.content.includes("Druid &lt;Ivy&gt;"));
   }
