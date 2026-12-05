@@ -7,7 +7,7 @@ import { installCastHooks, resolveActivity } from "./activities.mjs";
 import {installTemplateHooks,templatePoint,templateRow} from "./templates.mjs";
 import {installZoneAttacks} from "./zone-attacks.mjs";
 import {installMoveControl} from "./movement-ui.mjs";
-import {guardianAuras} from "./guardian-aura.mjs";
+import {guardianAuras,syncGuardianSlow} from "./guardian-aura.mjs";
 
 const gm=()=>game.user?.isActiveGM;
 const warn=e=>{ console.error(ID,e); ui.notifications.error(esc(t("zone.Error", {message:e.message ?? e}))); };
@@ -56,7 +56,7 @@ function requestSync() {
   syncing=true;
   (async()=>{
     try { while(dirty && gm()) { dirty=false; await syncSpeeds(); } }
-    catch(e){warn(e);} finally{syncing=false;}
+    catch(e){warn(e);} finally{syncing=false;if(dirty) requestSync();}
   })();
 }
 function rememberMarkers() {
@@ -74,16 +74,9 @@ async function syncSpeeds() {
   for(const uuid of new Set([...affected,...wanted.keys()])) {
     const actor=wanted.get(uuid) ?? await fromUuid(uuid);
     if(!actor){affected.delete(uuid);continue;}
-    const slows=actor.effects.filter(e=>e.getFlag(ID,"slow"));
-    if(wanted.has(uuid)) {
-      affected.add(uuid);
-      if(!slows.length) await actor.createEmbeddedDocuments("ActiveEffect",[{name:t("zone.Slow"),
-        img:"icons/svg/wing.svg",transfer:false,flags:{[ID]:{slow:true}},changes:["walk","fly","swim","climb","burrow"].map(k=>({
-          key:`system.attributes.movement.${k}`,mode:CONST.ACTIVE_EFFECT_MODES.MULTIPLY,value:"0.5",priority:50}))}]);
-    } else {
-      if(slows.length) await actor.deleteEmbeddedDocuments("ActiveEffect",slows.map(e=>e.id));
-      affected.delete(uuid);
-    }
+    if(wanted.has(uuid)) affected.add(uuid);
+    await syncGuardianSlow(actor,wanted.has(uuid));
+    if(!wanted.has(uuid)) affected.delete(uuid);
   }
 }
 function currentCombat(scene) {

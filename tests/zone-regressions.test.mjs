@@ -1,18 +1,77 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import "./locale-fixture.mjs";
-import {ID,needsTemplate,presetKey,selectedMoveTargets} from "../scripts/rules.mjs";
+import {ID,choosesExemptions,configFor,needsTemplate,presetKey,selectedMoveTargets} from "../scripts/rules.mjs";
+import {castChoices} from "../scripts/interface.mjs";
 import {inferDescription,planActivities} from "../scripts/description.mjs";
 import {endZone,expiryTracker,isEnding} from "../scripts/lifecycle.mjs";
 import {reviewMove} from "../scripts/movement-ui.mjs";
 import {installTemplateHooks} from "../scripts/templates.mjs";
-import {guardianAuras} from "../scripts/guardian-aura.mjs";
+import {guardianAuras,syncGuardianSlow} from "../scripts/guardian-aura.mjs";
 
 function globalFor(context,key,value) {
   const old=Object.getOwnPropertyDescriptor(globalThis,key);
   globalThis[key]=value;
   context.after(()=>old?Object.defineProperty(globalThis,key,old):delete globalThis[key]);
 }
+
+test("guardian speeds use one actor effect across repeated syncs and repair only owned duplicates",async context=>{
+  globalFor(context,"CONST",{ACTIVE_EFFECT_MODES:{MULTIPLY:1}});
+  const docs=new Map(), writes=[];
+  const actor={effects:{
+    filter:fn=>[...docs.values()].filter(fn),some:fn=>[...docs.values()].some(fn),
+    get:id=>docs.get(id),has:id=>docs.has(id)
+  },async createEmbeddedDocuments(_, [data],options){
+    assert.equal(options.keepId,true);
+    assert.equal(data.changes.length,5);
+    assert.ok(data.changes.every(c=>c.mode===1 && c.value==="0.5"));
+    writes.push("create");docs.set(data._id,{id:data._id,getFlag:()=>true});
+  },async deleteEmbeddedDocuments(_,ids){writes.push("delete");for(const id of ids) docs.delete(id);}};
+  docs.set("other",{id:"other",getFlag:()=>false});
+  await syncGuardianSlow(actor,true);
+  const canonical=[...docs.keys()][1];assert.equal(canonical.length,16);
+  await syncGuardianSlow(actor,true);
+  docs.set("legacy",{id:"legacy",getFlag:()=>true});await syncGuardianSlow(actor,true);
+  assert.deepEqual([...docs.keys()],["other",canonical]);
+  await syncGuardianSlow(actor,true);await syncGuardianSlow(actor,false);await syncGuardianSlow(actor,false);
+  assert.deepEqual([...docs.keys()],["other"]);assert.deepEqual(writes,["create","delete","delete"]);
+});
+
+test("cast exemptions are independent of traits with backward compatible guardian defaults",context=>{
+  globalFor(context,"game",{settings:{get:()=>true}});
+  const item=(name,flag)=>({type:"spell",name,system:{activities:{contents:[]}},getFlag:()=>flag});
+  for(const [name,defaultValue] of [["Spirit Guardians",true],["Conjure Woodland Beings",false],["Rain of Fire",false]]) {
+    assert.equal(choosesExemptions(configFor(item(name))),defaultValue);
+    for(const value of [true,false]) assert.equal(choosesExemptions(configFor(item(name,{mode:"auto",chooseExempt:value}))),value);
+  }
+  assert.equal(choosesExemptions({mode:"custom",traits:"guardians"}),true);
+  assert.equal(choosesExemptions({mode:"custom",traits:"guardians",chooseExempt:false}),false);
+  assert.equal(choosesExemptions({mode:"custom",traits:"woodland"}),false);
+});
+
+test("casting prechecks only this item's visible creatures and deduplicates linked tokens",async context=>{
+  const source={id:"caster",actorLink:true,actor:{uuid:"Actor.caster",system:{details:{}}},object:{isVisible:true}};
+  const actor={uuid:"Actor.ally"};
+  const ally={actorLink:true,actor,name:"Ally",object:{isVisible:true}};
+  const mob={uuid:"Scene.one.Token.mob1",actor:{},name:"Mob",object:{isVisible:true}};
+  source.parent={tokens:[source,ally,{...ally,name:"Duplicate"},mob,{...mob,uuid:"Scene.one.Token.mob2"},
+    {...mob,uuid:"hidden",name:"Secret",hidden:true}]};
+  let content, calls=0;
+  const item={uuid:"Actor.caster.Item.spell",name:"Example",getFlag:()=>({itemUuid:"Actor.caster.Item.spell",targets:[actor.uuid,mob.uuid,"hidden"]})};
+  globalFor(context,"game",{user:{isGM:false}});
+  globalFor(context,"foundry",{applications:{api:{DialogV2:{prompt:async options=>{content=options.content;calls++;return null;}}}}});
+  const custom={anchor:"follow",chooseExempt:true};
+  assert.equal(await castChoices(custom,source,item),null);
+  assert.equal((content.match(/name="exclude"/g)??[]).length,3);
+  assert.equal((content.match(/ checked/g)??[]).length,2);
+  assert.doesNotMatch(content,/Duplicate|Secret|name="type"/);
+  await castChoices(custom,source,{...item,uuid:"Actor.other.Item.copy"});
+  assert.doesNotMatch(content,/ checked/);
+  await castChoices({anchor:"follow",traits:"guardians",chooseExempt:false},source,item);
+  assert.match(content,/name="type"/);assert.doesNotMatch(content,/name="exclude"/);
+  assert.deepEqual(await castChoices({anchor:"follow",traits:"woodland",chooseExempt:false},source,item),{exempt:[]});
+  assert.equal(calls,3);
+});
 
 test("guardian circles rebuild from current effects and stay attached without creating another rules source",context=>{
   const scene={grid:{size:100,distance:5,units:"ft"}};

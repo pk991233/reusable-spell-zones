@@ -1,4 +1,4 @@
-import { ID, PRESETS, configFor, durationSeconds, needsTemplate } from "./rules.mjs";
+import { ID, PRESETS, choosesExemptions, configFor, durationSeconds, needsTemplate } from "./rules.mjs";
 import { castChoices, esc } from "./interface.mjs";
 import {t} from "./i18n.mjs";
 
@@ -25,7 +25,7 @@ async function begin(activity,usage,dialog,message,config) {
   if (!source) return ui.notifications.warn(t("zone.NeedCasterToken"));
   if (!game.users.activeGM) return ui.notifications.warn(t("zone.NeedGM"));
   const original=activity.item;
-  const choices=await castChoices(config,source);
+  const choices=await castChoices(config,source,source.actor.items.get(original.id) ?? original);
   if (!choices) return;
   const castId=foundry.utils.randomID();
   const raw=original.toObject();
@@ -76,6 +76,10 @@ async function attach(context,activity,usage,results) {
   if(concentration) await concentration.setFlag(ID,"zone",zone);
   else await actor.createEmbeddedDocuments("ActiveEffect",[{name:original.name,img:original.img,origin:original.uuid,
     transfer:false,duration:seconds?{startTime:game.time.worldTime,seconds}:{},flags:{[ID]:{zone}}}]);
+  const ownedItem=actor.items.get(original.id);
+  if(ownedItem && choosesExemptions(config)) {
+    await ownedItem.setFlag(ID,"lastExempt",{itemUuid:ownedItem.uuid,targets:choices.exempt});
+  }
 }
 export function installCastHooks(splitAttack=()=>false) {
   Hooks.on("dnd5e.postUseActivity",(activity,usage,results)=>{

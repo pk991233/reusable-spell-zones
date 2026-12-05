@@ -518,6 +518,13 @@ test("attack bonuses respect the chosen attack type, caster, target and hit",asy
   assert.equal(workflow.bonusDamageRolls[0],existing);
   assert.equal(workflow.bonusDamageRolls[1].options.type,"cold");
   assert.ok(workflow.bonusDamageRolls[1].options.isCritical);
+  zone.exempt=["inside"];
+  workflow.bonusDamageRolls=[existing];
+  hooks.get("midi-qol.preAttackRollConfig")(workflow);
+  await hooks.get("midi-qol.DamageRollComplete")(workflow);
+  await hooks.get("midi-qol.RollComplete")(workflow);
+  assert.equal(grants.length,1);
+  assert.deepEqual(workflow.bonusDamageRolls,[existing]);
   workflow.targets=new Set([outside]);workflow.hitTargets=new Set([outside]);workflow.bonusDamageRolls=[existing];
   hooks.get("midi-qol.preAttackRollConfig")(workflow);
   await hooks.get("midi-qol.DamageRollComplete")(workflow);

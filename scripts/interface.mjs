@@ -1,6 +1,6 @@
 import {t, translationCredit} from "./i18n.mjs";
 import {choosePoint} from "./placement.mjs";
-import { ID, PRESETS, EVENTS, configFor, creatureKey, presetKey } from "./rules.mjs";
+import { ID, PRESETS, EVENTS, choosesExemptions, configFor, creatureKey, presetKey } from "./rules.mjs";
 import {inferDescription,plainDescription,planActivities} from "./description.mjs";
 
 export const esc = value => String(value ?? "").replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -66,6 +66,7 @@ async function editConfiguration(item) {
     field(t("ui.radius"),`<input type="number" name="radius" min="0.1" step="any" required value="${Number(config.radius)||10}">`),
     field(t("ui.limit"),`<input type="number" name="limit" min="1" step="1" required value="${Number(config.limit)||1}">`),
     ...Object.entries(EVENTS).map(([k,label])=>field(label,`<input type="checkbox" name="${k}" ${eventList.includes(k)?"checked":""}>`)),
+    field(t("ui.chooseExempt"),toggle("chooseExempt",choosesExemptions(config))),
     field(t("ui.traits"),select("traits",[["",t("ui.noTraits")],["guardians",t("ui.guardiansTraits")],["woodland",t("ui.woodlandTraits")]],config.traits??config.preset??"")),
     `<details ${config.castDuration?"open":""}><summary>${esc(t("ui.duration"))}</summary>`,
     field(t("ui.overrideDuration"),toggle("overrideDuration",!!config.castDuration)),
@@ -121,6 +122,7 @@ async function editConfiguration(item) {
           const draft={mode:"custom",radius:"",anchor:"",limit:1,height:0,placementRange:0,moveRange:0,moveMode:"path",
             includeSource:true,attackKind:"spell",attackAdvantage:false,hitDice:"",hitType:"necrotic",
             traits:["guardians","woodland"].includes(chosenTrait)?chosenTrait:"",
+            chooseExempt:saved.chooseExempt ?? (chosenTrait==="guardians" || el("chooseExempt").checked),
             overrideDuration:!!parsed.duration,durationValue:parsed.duration?.value??1,
             durationUnit:parsed.duration?.units??"minute",concentration:!!parsed.duration?.concentration,...parsed.fields};
           proposed=plan.proposed;
@@ -166,7 +168,7 @@ async function editConfiguration(item) {
       });
     },ok:{label:t("ui.save")},rejectClose:false});
   if (!data) return;
-  if (data.mode!=="custom") return item.setFlag(ID,"config",{mode:data.mode,moveMode:data.moveMode==="end"?"end":"path"});
+  if (data.mode!=="custom") return item.setFlag(ID,"config",{mode:data.mode,chooseExempt:!!data.chooseExempt,moveMode:data.moveMode==="end"?"end":"path"});
   const events=Object.keys(EVENTS).filter(k=>data[k]);
   if(!["follow","fixed","template"].includes(data.anchor) || !events.length) return;
   const updates={};
@@ -183,24 +185,37 @@ async function editConfiguration(item) {
   }
   updates[`flags.${ID}.config`]={mode:"custom",start:data.start,repeat:data.repeat,anchor:data.anchor,
     showTemplate:data.anchor==="fixed" && !!data.showTemplate,
-    radius:Number(data.radius),limit:Number(data.limit),events,traits:data.traits??"",
+    radius:Number(data.radius),limit:Number(data.limit),events,traits:data.traits??"",chooseExempt:!!data.chooseExempt,
     castDuration:data.overrideDuration?{value:String(data.durationValue),units:data.durationUnit,concentration:!!data.concentration}:null,
     height:Number(data.height),placementRange:Number(data.placementRange),includeSource:!!data.includeSource,
     moveRange:Number(data.moveRange),moveMode:data.moveMode==="end"?"end":"path",moveAction:!!data.moveAction,attackKind:data.attackKind,
     attackAdvantage:!!data.attackAdvantage,hitDice:String(data.hitDice??"").trim(),hitType:data.hitType};
   await item.update(updates);
 }
-export async function castChoices(config, source) {
+export async function castChoices(config, source, item) {
   const result={exempt:[]};
-  if ((config.preset??config.traits)==="guardians") {
-    const tokens=source.parent.tokens.filter(t=>t.id!==source.id && t.actor && (game.user.isGM || (!t.hidden && t.object?.isVisible)));
+  const guardians=(config.preset??config.traits)==="guardians";
+  const choose=choosesExemptions(config);
+  if (guardians || choose) {
     const alignment=String(source.actor.system.details?.alignment??"");
     const type=/evil|邪惡|邪恶|^[lnc]e$/i.test(alignment)?"necrotic":"radiant";
-    const content=field(t("ui.damageType"),`<select name="type">${option("radiant",t("ui.radiant"),type)}${option("necrotic",t("ui.necrotic"),type)}</select>`)+
-      `<fieldset><legend>${esc(t("ui.exclude"))}</legend><div style="max-height:45vh;overflow:auto">`+
-      tokens.map(t=>field(t.name,`<input type="checkbox" name="exclude" value="${esc(creatureKey(t))}">`)).join("")+'</div></fieldset>';
-    const choices=await dialog().prompt({window:{title:t("ui.castGuardians")},content,rejectClose:false,ok:{label:t("ui.continueCast"),callback:(_e,b)=>{
-      const form=new FormData(b.form);return {type:form.get("type"),exempt:form.getAll("exclude")};
+    let content=guardians ? field(t("ui.damageType"),`<select name="type">${option("radiant",t("ui.radiant"),type)}${option("necrotic",t("ui.necrotic"),type)}</select>`) : "";
+    if(choose) {
+      const memory=item?.getFlag(ID,"lastExempt");
+      const remembered=new Set(memory && memory.itemUuid===item.uuid ? memory.targets : []);
+      const names=new Map();
+      for(const token of source.parent.tokens) {
+        if(!token.actor || (!game.user.isGM && (token.hidden || !token.object?.isVisible))) continue;
+        const key=creatureKey(token);
+        if((config.anchor==="follow" || !config.includeSource) && key===creatureKey(source)) continue;
+        if(key && !names.has(key)) names.set(key,token.name);
+      }
+      content+=`<fieldset><legend>${esc(t("ui.exclude"))}</legend><div style="max-height:45vh;overflow:auto">`+
+        Array.from(names,([key,name])=>field(name,`<input type="checkbox" name="exclude" value="${esc(key)}" ${remembered.has(key)?"checked":""}>`)).join("")+'</div></fieldset>';
+    }
+    const choices=await dialog().prompt({window:{title:item?.name ?? t("ui.castGuardians")},content,rejectClose:false,ok:{label:t("ui.continueCast"),callback:(_e,b)=>{
+      const form=new FormData(b.form);
+      return {...(guardians?{type:form.get("type")}:{}),exempt:form.getAll("exclude")};
     }}});
     if (!choices) return null;
     Object.assign(result,choices);

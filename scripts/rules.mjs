@@ -28,6 +28,7 @@ export function presetKey(item) {
   }
 }
 export const creatureKey = token => token.actorLink ? token.actor?.uuid : token.uuid;
+export const choosesExemptions = config => config.chooseExempt ?? ((config.preset ?? config.traits) === "guardians");
 export const turnKey = (combat, state) => `${combat.id}/${state.round}/${state.combatantId}`;
 export function configFor(item) {
   const custom = item.getFlag(ID, "config");
@@ -41,6 +42,7 @@ export function configFor(item) {
   const template = key==="rain" ? {anchor:"template",height:40,placementRange:120,moveRange:60,
     moveMode:custom?.moveMode==="end"?"end":"path",moveAction:true,includeSource:true,attackAdvantage:true,hitDice:"1d6",hitType:"necrotic"} : {};
   return { preset: key, anchor: "follow", radius: PRESETS[key].radius, ...template,
+    chooseExempt: custom?.chooseExempt ?? (key === "guardians"),
     events: Object.keys(EVENTS).filter(event=>event!=="appear" || key==="rain" ||
       (key==="guardians" && game.settings.get(ID,"guardiansOnCast"))),
     limit: 1, start: start?.id, repeat: activities.find(a => a.save)?.id };

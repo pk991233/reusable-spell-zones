@@ -1,4 +1,4 @@
-import {ID,body,within} from "./rules.mjs";
+import {ID,body,creatureKey,within} from "./rules.mjs";
 import {t} from "./i18n.mjs";
 
 export function installZoneAttacks(sceneZones,center) {
@@ -16,7 +16,8 @@ export function installZoneAttacks(sceneZones,center) {
     const byTarget=new Map();
     for(const target of workflow.targets) {
       if(!target.document) continue;
-      const hits=rows.filter(row=>within(center(row),body(target.document),row.zone.radius));
+      const hits=rows.filter(row=>!row.zone.exempt?.includes(creatureKey(target.document)) &&
+        within(center(row),body(target.document),row.zone.radius));
       byTarget.set(target.document.uuid,hits);
     }
     if(!byTarget.size) return;
