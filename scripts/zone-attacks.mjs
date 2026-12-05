@@ -7,7 +7,7 @@ export function installZoneAttacks(sceneZones,center) {
   function modifiers(activity) {
     const kind=activity?.attack?.type?.classification;
     if(!kind || !activity.actor || !canvas.scene) return [];
-    return sceneZones(canvas.scene).filter(({source,zone})=>zone.anchor==="template" && source.actor?.uuid===activity.actor.uuid &&
+    return sceneZones(canvas.scene).filter(({source,zone})=>["template","fixed"].includes(zone.anchor) && source.actor?.uuid===activity.actor.uuid &&
       (zone.attackAdvantage || zone.hitDice) && (zone.attackKind==="all" || (zone.attackKind??"spell")===kind));
   }
   Hooks.on("midi-qol.preAttackRollConfig",workflow=>{

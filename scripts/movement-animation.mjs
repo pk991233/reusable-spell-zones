@@ -1,3 +1,5 @@
+import {segmentLength} from "./rules.mjs";
+
 // Move the existing drawing on each client. The scene document already contains
 // the destination; rendering a frame never writes coordinates or triggers a save.
 const motions = new WeakMap();
@@ -8,7 +10,7 @@ function makePath(points) {
   for (let i = 1; i < points.length; i++) {
     const start = points[i - 1], end = points[i];
     const dx = end.x - start.x, dy = end.y - start.y;
-    const distance = Math.hypot(dx, dy);
+    const distance = segmentLength(start, end);
     if (!distance) continue;
     legs.push({start, dx, dy, distance, offset:length});
     length += distance;

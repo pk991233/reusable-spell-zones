@@ -1,4 +1,4 @@
-import {body, feetPerUnit, within} from "./rules.mjs";
+import {body, feetPerUnit, sceneFeetPerPixel, within} from "./rules.mjs";
 import {circleAppearance} from "./templates.mjs";
 import {t} from "./i18n.mjs";
 
@@ -45,7 +45,7 @@ async function pickPoint(scene, elevation, source, config, signal, movement) {
   const listeners = new AbortController();
   const capture = {capture: true, signal: listeners.signal};
   const unit = feetPerUnit(scene);
-  const feetPerPixel = scene.grid.distance * unit / scene.grid.size;
+  const feetPerPixel = sceneFeetPerPixel(scene);
   let preview = movement?.preview, lastPointer, pressed, shiftKey = false;
   let resolvePick;
   const selected = new Promise(resolve => { resolvePick = resolve; });

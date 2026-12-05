@@ -48,7 +48,10 @@
         "TemplateOption": "{zone} · {source}（{x}, {y}）",
         "Title": "移动模板",
         "Unlimited": "不限",
-        "WrongTurn": "只能在施法者自己的回合移动模板。"
+        "WrongTurn": "只能在施法者自己的回合移动模板。",
+        "MoveOnly": "仅移动模板，跳过本次结算",
+        "NoVisibleTargets": "列表中没有可见的候选目标。",
+        "Fixed": "这是固定区域，请在物品设置中选择可移动模板。"
       },
       "ui": {
         "activityHint": "启动活动处理原本的消耗与持续时间。触发活动使用相同的施法环阶，不再消耗资源或动作。",
@@ -127,7 +130,11 @@
         "woodlandController": "咒唤林地精群｜豁免询问对象",
         "woodlandControllerHint": "选择由谁决定是否要求目标豁免。在玩家模式下，如果施法角色的拥有者都不在线，则由 DM 决定。",
         "woodlandSave": "{source} 要求 {target} 进行感知豁免吗？",
-        "woodlandTraits": "林地精群的视线与豁免询问"
+        "woodlandTraits": "林地精群的视线与豁免询问",
+        "saveOutcome": "豁免成功时的伤害",
+        "chooseOutcome": "请选择豁免成功时的伤害",
+        "full": "成功时全额伤害",
+        "showFixedTemplate": "在地图上显示固定区域"
       },
       "zone": {
         "ActivateArea": "启动区域",

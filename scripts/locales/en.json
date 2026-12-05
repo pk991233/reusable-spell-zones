@@ -48,7 +48,10 @@
         "TemplateOption": "{zone} · {source} ({x}, {y})",
         "Title": "Move template",
         "Unlimited": "Unlimited",
-        "WrongTurn": "The template can only move on the caster’s turn."
+        "WrongTurn": "The template can only move on the caster’s turn.",
+        "MoveOnly": "Move template only (skip resolution)",
+        "NoVisibleTargets": "No eligible targets are visible in this list.",
+        "Fixed": "This area is fixed. Choose a movable template in the item settings to move it."
       },
       "ui": {
         "activityHint": "The activity that creates the zone uses its normal resources and duration. The triggered activity uses the same spell level and consumes no additional resources or actions.",
@@ -127,7 +130,11 @@
         "woodlandController": "Conjure Woodland Beings · Who decides whether to require a save?",
         "woodlandControllerHint": "Choose who decides whether a target must make a saving throw. If no player who owns the caster is online, the GM decides.",
         "woodlandSave": "Does {source} require {target} to make a Wisdom saving throw?",
-        "woodlandTraits": "Conjure Woodland Beings visibility and save prompt"
+        "woodlandTraits": "Conjure Woodland Beings visibility and save prompt",
+        "saveOutcome": "Damage on a successful save",
+        "chooseOutcome": "Choose the damage on a successful save",
+        "full": "Full damage on a success",
+        "showFixedTemplate": "Show the fixed area on the map"
       },
       "zone": {
         "ActivateArea": "Activate Zone",

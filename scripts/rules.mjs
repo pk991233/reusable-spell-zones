@@ -15,10 +15,16 @@ export const PRESETS = {
 };
 export function presetKey(item) {
   if (item.type !== "spell" || item.system.source?.rules === "2014" || /legacy|2014/i.test(item.name)) return;
-  const clean = s => String(s ?? "").toLowerCase().replace(/[^a-z\u3400-\u9fff]/g, "");
-  const names = [clean(item.system.identifier), clean(item.name)];
-  for (const [key, preset] of Object.entries(PRESETS)) {
-    if (preset.aliases.some(a => names.some(n => n === a || (n.includes(a) && /[a-z]/.test(n) && /[\u3400-\u9fff]/.test(n))))) return key;
+  const clean = s => String(s ?? "").normalize("NFKC").toLowerCase()
+    .replace(/\b2024\b/g, "").replace(/[^a-z0-9\u3400-\u9fff]/g, "");
+  for (const name of [item.system.identifier, item.name].map(clean)) {
+    if (!name) continue;
+    for (const [key,{aliases}] of Object.entries(PRESETS)) {
+      if (aliases.includes(name)) return key;
+      const parts=name.match(/[a-z]+|[\u3400-\u9fff]+/g);
+      if (parts?.length===2 && parts.join("")===name && parts.every(part=>aliases.includes(part)) &&
+          /^[a-z]/.test(parts[0])!==/^[a-z]/.test(parts[1])) return key;
+    }
   }
 }
 export const creatureKey = token => token.actorLink ? token.actor?.uuid : token.uuid;
@@ -42,10 +48,14 @@ export function feetPerUnit(scene) {
   const units = String(scene.grid.units ?? "").trim().toLowerCase();
   return /^(m|meters?|metres?|公尺|米)$/.test(units) ? 1 / 0.3048 : 1;
 }
+export const sceneFeetPerPixel = scene => scene.grid.distance * feetPerUnit(scene) / scene.grid.size;
+
+export const needsTemplate = zone => zone.anchor==="template" || (zone.anchor==="fixed" && zone.showTemplate===true);
+
 // Distances between the nearest occupied square centers, with a circular radius and elevation.
 export function body(token, at = token) {
   const grid = token.parent.grid;
-  const unit = grid.distance * feetPerUnit(token.parent), factor = unit / grid.size;
+  const unit = grid.distance * feetPerUnit(token.parent), factor = sceneFeetPerPixel(token.parent);
   const w = at.width ?? token.width, h = at.height ?? token.height;
   return { x: at.x * factor + w * unit / 2, y: at.y * factor + h * unit / 2,
     z: (at.elevation ?? token.elevation ?? 0) * feetPerUnit(token.parent),
@@ -74,6 +84,14 @@ export function distanceSquared(a, b, radius=0) {
   return horizontal ** 2 + (a.z-b.z) ** 2;
 }
 export const within = (a,b,r) => distanceSquared(a,b,r) <= r*r + 1e-7;
+// Current clients send explicit opt-outs. Respect older in-flight requests with an allowlist.
+export function selectedMoveTargets(candidates,request) {
+  if(request.resolveTargets===false) return [];
+  const allowed=request.selection==null ? null : new Set(request.selection);
+  const excluded=new Set(request.excluded??[]);
+  return candidates.filter(target=>(!allowed || allowed.has(target.id)) && !excluded.has(target.id));
+}
+
 export function moveCovers(from,to,target,radius,mode="path") {
   return routeCovers([from,to],target,radius,mode);
 }
@@ -81,11 +99,10 @@ export function routeCovers(points,target,radius,mode) {
   if(within(points.at(-1),target,radius)) return true;
   return mode==="path" && points.slice(1).some((p,i)=>entry(points[i],p,target,radius));
 }
+export const segmentLength = (a,b) => Math.hypot(b.x-a.x,b.y-a.y,(b.z??0)-(a.z??0));
+
 export function routeLength(points) {
-  return points.slice(1).reduce((sum,p,i)=>{
-    const from=points[i];
-    return sum+Math.hypot(p.x-from.x,p.y-from.y,(p.z??0)-(from.z??0));
-  },0);
+  return points.slice(1).reduce((sum,p,i)=>sum+segmentLength(points[i],p),0);
 }
 export function interpolate(a,b,t) {
   return { ...a, x:a.x+(b.x-a.x)*t, y:a.y+(b.y-a.y)*t, z:a.z+(b.z-a.z)*t };

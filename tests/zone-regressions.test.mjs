@@ -1,0 +1,141 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import "./locale-fixture.mjs";
+import {ID,needsTemplate,presetKey,selectedMoveTargets} from "../scripts/rules.mjs";
+import {inferDescription,planActivities} from "../scripts/description.mjs";
+import {endZone,expiryTracker,isEnding} from "../scripts/lifecycle.mjs";
+import {reviewMove} from "../scripts/movement-ui.mjs";
+import {installTemplateHooks} from "../scripts/templates.mjs";
+
+function globalFor(context,key,value) {
+  const old=Object.getOwnPropertyDescriptor(globalThis,key);
+  globalThis[key]=value;
+  context.after(()=>old?Object.defineProperty(globalThis,key,old):delete globalThis[key]);
+}
+
+test("preset aliases must match the complete name or a stable identifier",()=>{
+  const spell={type:"spell",system:{},name:""};
+  for(const [name,key] of [
+    ["火焰之雨Rain of Fire","rain"],["Rain of Fire（火焰之雨）","rain"],
+    ["靈體守衛 Spirit Guardians (2024)","guardians"],["咒喚林地精群","woodland"],
+    ["強化靈體守衛 Greater Spirit Guardians",undefined],["火焰之雨護盾 Rain of Fire Shield",undefined],
+    ["雨幕 Rain of Fire",undefined],["Rain of Fire 2",undefined]
+  ]) assert.equal(presetKey({...spell,name}),key,name);
+  assert.equal(presetKey({...spell,name:"改名的法術",system:{identifier:"spirit-guardians"}}),"guardians");
+  assert.equal(presetKey({...spell,name:"Spirit Guardians",system:{source:{rules:"2014"}}}),undefined);
+});
+
+test("new save activities preserve either English word order and distinguish unknown from no damage",()=>{
+  for(const [clause,expected] of [
+    ["On a successful save, it takes half as much damage.","half"],
+    ["or half as much damage on a successful one.","half"],
+    ["On a success, it takes no damage.","none"],["No damage on a successful save.","none"],
+    ["A successful save also ends the spell.",null]
+  ]) {
+    const parsed=inferDescription("Make a Dexterity saving throw. On a failure, take 3d8 fire damage. "+clause);
+    let id=0;
+    const plan=planActivities({type:"spell",system:{activities:{contents:[]}}},parsed,()=>String(++id));
+    assert.equal(parsed.effect.onSave,expected,clause);
+    assert.equal(plan.proposed.find(a=>a._id===plan.repeat).damage.onSave,expected,clause);
+  }
+});
+
+test("exclusions keep unseen targets in the GM's result while explicit move-only and old requests keep their meaning",()=>{
+  const actor={id:"visible"}, secret={id:"secret",hidden:true}, other={id:"other"};
+  const all=[actor,secret,other];
+  assert.deepEqual(selectedMoveTargets(all,{excluded:[]}),all);
+  assert.deepEqual(selectedMoveTargets(all,{excluded:["visible","other"]}),[secret]);
+  assert.deepEqual(selectedMoveTargets(all,{resolveTargets:false,excluded:[]}),[]);
+  assert.deepEqual(selectedMoveTargets(all,{selection:["visible"]}),[actor]);
+  assert.deepEqual(selectedMoveTargets(all,{selection:[]}),[]);
+});
+
+test("overlapping expiry and template deletion end one cast once, including synthetic actors",async context=>{
+  const actor={effects:new Map()}, scene={tokens:[{actor,actorLink:false}]};
+  globalFor(context,"game",{user:{isActiveGM:true},time:{worldTime:60},actors:{contents:[]},scenes:[scene]});
+  let deletes=0,release;
+  const gate=new Promise(done=>{release=done;});
+  const old={id:"old",uuid:"Actor.A.ActiveEffect.old",parent:actor,getFlag:()=>({expires:60}),
+    async delete(){deletes++; await gate;actor.effects.delete(this.id);}};
+  const recast={...old,id:"new",uuid:"Actor.A.ActiveEffect.new",getFlag:()=>({expires:120})};
+  actor.effects.set(old.id,old);actor.effects.set(recast.id,recast);
+  // Foundry collections iterate documents, unlike native Map's [id, value] iterator.
+  actor.effects[Symbol.iterator]=actor.effects.values.bind(actor.effects);
+  const tracker=expiryTracker();tracker.rebuild();
+  const pending=[tracker.expire(),tracker.expire(),endZone(old)];
+  assert.equal(isEnding(old),true);
+  await Promise.resolve();assert.equal(deletes,1);
+  release();await Promise.all(pending);
+  await endZone(old);await tracker.expire();
+  assert.equal(isEnding(old),false);assert.equal(deletes,1);assert.equal(actor.effects.get("new"),recast);
+});
+
+test("expiry tolerates an externally removed effect but a real deletion failure can retry",async context=>{
+  globalFor(context,"game",{user:{isActiveGM:true}});
+  const parent={effects:new Map()};
+  const effect={parent,id:"one",uuid:"Actor.A.ActiveEffect.one",getFlag:()=>({}),delete:()=>{throw Error("offline");}};
+  parent.effects.set(effect.id,effect);
+  await assert.rejects(endZone(effect),/offline/);
+  effect.delete=()=>{parent.effects.delete(effect.id);throw Error("already removed by dnd5e");};
+  await endZone(effect);assert.equal(isEnding(effect),false);
+});
+
+test("visible fixed areas create one immovable template and end with their owning effect",async context=>{
+  const handlers=new Map(), docs=new Map(),flags={},rows=new Map(), actor={effects:new Map()};
+  const scene={id:"scene",grid:{size:100,distance:5},tokens:[],
+    templates:rows,async createEmbeddedDocuments(type,[data]){
+      const template={...data,id:data._id,uuid:"Scene.scene.MeasuredTemplate."+data._id,parent:this,getFlag:(_,k)=>data.flags[ID][k],
+        async delete(){rows.delete(this.id);handlers.get("deleteMeasuredTemplate")(this);}};
+      rows.set(template.id,template);handlers.get("createMeasuredTemplate")(template);
+    }};
+  const zone={anchor:"fixed",showTemplate:true,templateId:"circle",sourceUuid:"source",sourceScene:"scene",
+    radius:10,point:{x:15,y:10,z:0},height:0};
+  let casts=0,deletes=0;
+  const effect={id:"cast",uuid:"effect",parent:actor,getFlag:(_,k)=>k==="zone"?zone:flags[k],
+    setFlag:(_,k,v)=>{flags[k]=v;},async delete(){deletes++;actor.effects.delete(this.id);docs.delete(this.uuid);handlers.get("deleteActiveEffect")(this);}};
+  actor.effects.set(effect.id,effect);docs.set(effect.uuid,effect);docs.set("source",{uuid:"source",actor});
+  const scenes=[scene];scenes.get=id=>scenes.find(s=>s.id===id);
+  globalFor(context,"game",{user:{isActiveGM:true},actors:{contents:[]},scenes});
+  globalFor(context,"CONFIG",{queries:{}});globalFor(context,"Hooks",{on:(name,fn)=>handlers.set(name,fn)});
+  globalFor(context,"ui",{notifications:{warn(){}}});globalFor(context,"fromUuidSync",uuid=>docs.get(uuid));
+  const errors=[];installTemplateHooks({live:()=>true,warn:error=>errors.push(error),appeared:()=>casts++});
+  assert.equal(needsTemplate(zone),true);
+  assert.equal(needsTemplate({anchor:"fixed"}),false);assert.equal(needsTemplate({anchor:"fixed",showTemplate:false}),false);
+  assert.equal(needsTemplate({anchor:"template"}),true);
+  handlers.get("createActiveEffect")(effect);handlers.get("updateActiveEffect")(effect);
+  await new Promise(done=>setImmediate(done));
+  const template=rows.get("circle");
+  assert.deepEqual([rows.size,casts,template.x,template.y],[1,1,300,200]);
+  assert.equal(handlers.get("preUpdateMeasuredTemplate")(template,{x:500},{zoneMove:true}),false);
+  await endZone(effect);await new Promise(done=>setImmediate(done));
+  assert.deepEqual([rows.size,actor.effects.size,deletes],[0,0,1]);assert.deepEqual(errors,[]);
+});
+
+test("the player review sends only explicit opt-outs and never displays a hidden creature",async context=>{
+  const scene={grid:{units:"ft",size:100,distance:5}},row={template:{parent:scene},zone:{name:"Rain",radius:20}};
+  const actor={id:"visible",name:"Scout",object:{isVisible:true}}, secret={id:"secret",name:"Hidden scout",hidden:true};
+  const displayed=[],ruler={show(){}},preview={document:{x:100,y:0}};
+  const element=()=>({events:{},addEventListener(k,fn){this.events[k]=fn;},append(...values){this.children=values;}});
+  const distance={...element(),valueAsNumber:5,setCustomValidity(){}},mode={...element(),value:"end"},moveOnly={...element(),checked:false};
+  const list={replaceChildren(){displayed.length=0;},append(label){displayed.push(label);}};
+  const form={elements:{namedItem:k=>({distance,mode,moveOnly})[k]},querySelector:k=>k==="[data-zone-list]"?list:{}};
+  globalFor(context,"document",{createElement:element,createTextNode:value=>value});
+  globalFor(context,"Hooks",{on(){},off(){}});
+  globalFor(context,"game",{user:{isGM:false}});
+  globalFor(context,"foundry",{applications:{api:{DialogV2:{wait(config){
+    config.render(null,{element:{querySelector:()=>form}});
+    assert.deepEqual(displayed.map(label=>label.children[1]),["Scout"]);
+    const check=displayed[0].children[0];check.checked=false;check.events.change();
+    const submit=()=>config.buttons[0].callback(null,{form});
+    const request=submit();assert.deepEqual(request.excluded,["visible"]);
+    assert.equal(request.selection,undefined);
+    assert.deepEqual(selectedMoveTargets([actor,secret],request),[secret]);
+    moveOnly.checked=true;moveOnly.events.change();
+    assert.deepEqual(selectedMoveTargets([actor,secret],submit()),[]);
+    return request;
+  }}}}});
+  const points=[{x:0,y:0,elevation:0},{x:100,y:0,elevation:0}];
+  const result=await reviewMove(row,{points,scale:0.05,turn:"turn",preview,ruler,budget:60,
+    mode:"end",excluded:new Set(),resolveTargets:true},()=>[actor,secret]);
+  assert.equal(result.resolveTargets,true);
+});

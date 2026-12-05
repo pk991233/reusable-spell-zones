@@ -496,6 +496,8 @@ test("attack bonuses respect the chosen attack type, caster, target and hit",asy
   const single={midiOptions:{targetsToUse:new Set([inside])}};
   assert.ok(split(activity,{}));
   assert.ok(!split(activity,single));
+  zone.anchor="fixed";
+  assert.ok(split(activity,{}));
   assert.ok(!split({...activity,actor:{uuid:"other"}},{}));
   assert.ok(!split({...activity,attack:{type:{classification:"spell"}}},{}));
   const existing={options:{type:"fire"}}, grants=[];

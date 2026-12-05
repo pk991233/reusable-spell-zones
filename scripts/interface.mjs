@@ -56,6 +56,7 @@ async function editConfiguration(item) {
     field(t("ui.mode"),select("mode",[["auto",t("ui.automatic")],["custom",t("ui.custom")],["off",t("ui.off")]],saved.mode??"auto")),
     field(t("ui.start"),activitySelect("start",config.start)),
     field(t("ui.repeat"),activitySelect("repeat",config.repeat)),
+    field(t("ui.saveOutcome"),select("draftOnSave",[["",t("ui.chooseOutcome")],["half",t("ui.half")],["none",t("ui.none")],["full",t("ui.full")]],"")),
     field(t("ui.anchor"),select("anchor",[["",t("ui.chooseAnchor")],["follow",t("ui.follow")],["fixed",t("ui.fixed")],["template",t("ui.template")]],config.anchor??"follow")),
     field(t("ui.radius"),`<input type="number" name="radius" min="0.1" step="any" required value="${Number(config.radius)||10}">`),
     field(t("ui.limit"),`<input type="number" name="limit" min="1" step="1" required value="${Number(config.limit)||1}">`),
@@ -67,6 +68,7 @@ async function editConfiguration(item) {
     field(t("ui.durationUnit"),select("durationUnit",[["round",t("ui.round")],["minute",t("ui.minute")],["hour",t("ui.hour")]],config.castDuration?.units??"minute")),
     field(t("ui.concentration"),toggle("concentration",config.castDuration?.concentration)),'</details>',
     `<details data-zone-template ${["fixed","template"].includes(config.anchor)?"open":""}><summary>${esc(t("ui.templateSummary"))}</summary>`,
+    field(t("ui.showFixedTemplate"),toggle("showTemplate",config.showTemplate??(saved.mode!=="custom"))),
     field(t("ui.height"),numberField("height",config.height)),
     field(t("ui.placementRange"),numberField("placementRange",config.placementRange)),
     field(t("ui.moveRange"),numberField("moveRange",config.moveRange)),
@@ -87,6 +89,15 @@ async function editConfiguration(item) {
       const el=name=>form.elements.namedItem(name);
       const validate=()=>{
         const custom=el("mode").value==="custom";
+        const fixed=el("anchor").value==="fixed";
+        el("showTemplate").closest("label").hidden=!fixed;
+        for(const key of ["moveRange","moveMode","moveAction"]) el(key).closest("label").hidden=fixed;
+        const unresolved=custom && proposed.some(a=>a.type==="save" && a.damage.onSave===null &&
+          [el("start").value,el("repeat").value].includes(a._id));
+        const outcome=el("draftOnSave");
+        outcome.closest("label").hidden=!unresolved;
+        outcome.disabled=!unresolved;
+        outcome.required=unresolved;
         for(const key of ["start","repeat","anchor","radius","limit"]) el(key).required=custom;
         el("end").setCustomValidity(custom && !Object.keys(EVENTS).some(k=>el(k).checked)?t("ui.needEvent"):"");
         el("durationValue").setCustomValidity(custom && el("overrideDuration").checked && !(Number(el("durationValue").value)>0)?t("ui.positiveDuration"):"");
@@ -108,6 +119,8 @@ async function editConfiguration(item) {
             overrideDuration:!!parsed.duration,durationValue:parsed.duration?.value??1,
             durationUnit:parsed.duration?.units??"minute",concentration:!!parsed.duration?.concentration,...parsed.fields};
           proposed=plan.proposed;
+          el("draftOnSave").value="";
+          if(draft.anchor==="fixed" && saved.mode!=="custom") el("showTemplate").checked=true;
           for(const name of ["start","repeat"]) {
             const control=el(name);
             control.querySelectorAll("[data-proposed]").forEach(opt=>opt.remove());
@@ -137,7 +150,7 @@ async function editConfiguration(item) {
             const details = [
               abilityName && t("ui.saveDetail", {ability: game.i18n.localize(abilityName)}),
               damage && t("ui.damageDetail", {dice: `${damage.number}d${damage.denomination}`, type: game.i18n.localize(damageName??damage.type)}),
-              ability && (onSave==="half" ? t("ui.half") : t("ui.none"))
+              ability && (onSave==="half" ? t("ui.half") : onSave==="none" ? t("ui.none") : t("ui.chooseOutcome"))
             ].filter(Boolean).join(t("ui.detailSeparator"));
             notes.push(t("ui.newTrigger", {details}));
           }
@@ -154,10 +167,17 @@ async function editConfiguration(item) {
   const updates={};
   for(const id of new Set([data.start,data.repeat])) {
     const next=proposed.find(a=>a._id===id);
-    if(next) updates["system.activities."+id]=next;
+    if(next) {
+      if(next.type==="save" && next.damage.onSave===null) {
+        if(!["half","none","full"].includes(data.draftOnSave)) return ui.notifications.warn(t("ui.chooseOutcome"));
+        next.damage.onSave=data.draftOnSave;
+      }
+      updates["system.activities."+id]=next;
+    }
     else if(!item.system.activities.get(id)) return ui.notifications.warn(t("ui.missingActivity"));
   }
   updates[`flags.${ID}.config`]={mode:"custom",start:data.start,repeat:data.repeat,anchor:data.anchor,
+    showTemplate:data.anchor==="fixed" && !!data.showTemplate,
     radius:Number(data.radius),limit:Number(data.limit),events,traits:data.traits??"",
     castDuration:data.overrideDuration?{value:String(data.durationValue),units:data.durationUnit,concentration:!!data.concentration}:null,
     height:Number(data.height),placementRange:Number(data.placementRange),includeSource:!!data.includeSource,

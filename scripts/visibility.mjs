@@ -1,10 +1,10 @@
-import { body, feetPerUnit } from "./rules.mjs";
+import { body, feetPerUnit, sceneFeetPerPixel } from "./rules.mjs";
 
 // Use the caster's senses at the crossing, even when a single drag ends behind a wall.
 export function sees(source,target,contact,mover) {
   if(target.hidden || !source.object || !target.object) return false;
   const scene=source.parent, unit=feetPerUnit(scene);
-  const scale=scene.grid.size/(scene.grid.distance*unit);
+  const scale=1/sceneFeetPerPixel(scene);
   const start=mover===source && contact ? contact : body(source);
   const end=mover===target && contact ? contact : body(target);
   const origin={x:start.x*scale,y:start.y*scale};

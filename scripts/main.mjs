@@ -1,6 +1,7 @@
+import {expiryTracker,isEnding,setZoneFlag,worldActors} from "./lifecycle.mjs";
 import { sees } from "./visibility.mjs";
 import {loadCatalogs, registerTranslations, t, translationCredit, translationInfo} from "./i18n.mjs";
-import { ID, body, creatureKey, entry, routeCovers, sourceBody, turnKey, within } from "./rules.mjs";
+import { ID, body, creatureKey, entry, routeCovers, sourceBody, turnKey, within, selectedMoveTargets } from "./rules.mjs";
 import { confirmWoodlandSave, configure, esc, setupInterface } from "./interface.mjs";
 import { installCastHooks, resolveActivity } from "./activities.mjs";
 import {installTemplateHooks,templatePoint,templateRow} from "./templates.mjs";
@@ -10,10 +11,11 @@ import {installMoveControl} from "./movement-ui.mjs";
 const gm=()=>game.user?.isActiveGM;
 const warn=e=>{ console.error(ID,e); ui.notifications.error(esc(t("zone.Error", {message:e.message ?? e}))); };
 const affected=new Set();
+const expiry=expiryTracker();
 let syncing=false, dirty=false, resolution=Promise.resolve();
 const activeEffect=e=>e && !e.disabled && !e.isSuppressed;
 function live(effect,zone) {
-  return activeEffect(effect) && effect.parent?.effects?.has(effect.id) &&
+  return activeEffect(effect) && !isEnding(effect) && effect.parent?.effects?.has(effect.id) &&
     (!zone.preset || game.settings.get(ID,zone.preset)) &&
     (!zone.concentration || effect.statuses.has(CONFIG.specialStatusEffects.CONCENTRATING)) &&
     (zone.expires==null || game.time.worldTime<zone.expires);
@@ -29,7 +31,7 @@ function sceneZones(scene) {
     if(!source.actor) continue;
     for(const effect of source.actor.effects) {
       const zone=effect.getFlag(ID,"zone");
-      if(!zone || zone.anchor==="template" || !live(effect,zone)) continue;
+      if(!zone || zone.templateId || zone.anchor==="template" || !live(effect,zone)) continue;
       if(source.uuid!==zone.sourceUuid) {
         if(zone.anchor==="fixed" || !source.actorLink) continue;
         if(scene.id===zone.sourceScene && scene.tokens.some(t=>t.uuid===zone.sourceUuid)) continue;
@@ -57,10 +59,7 @@ function requestSync() {
 }
 function rememberMarkers() {
   if(!gm()) return;
-  for(const actor of game.actors) if(actor.effects.some(e=>e.getFlag(ID,"slow"))) affected.add(actor.uuid);
-  for(const scene of game.scenes) for(const token of scene.tokens) {
-    if(!token.actorLink && token.actor?.effects.some(e=>e.getFlag(ID,"slow"))) affected.add(token.actor.uuid);
-  }
+  for(const actor of worldActors()) if(actor.effects.some(e=>e.getFlag(ID,"slow"))) affected.add(actor.uuid);
 }
 async function syncSpeeds() {
   const scene=canvas.scene;
@@ -118,14 +117,14 @@ async function trigger(row,targets,key) {
   // Retain preceding turns so a delayed end-turn hook cannot reopen a spent use.
   const keys=new Set([key]);
   for(let i=history.length-1;i>=0&&keys.size<4;i--) keys.add(history[i].key);
-  await effect.setFlag(ID,"ledger",[...history.filter(use=>keys.has(use.key)),...reservations]);
+  await setZoneFlag(effect,"ledger",[...history.filter(use=>keys.has(use.key)),...reservations]);
   const present=valid()?batch.filter(t=>scene.tokens.has(t.id)):[];
   const cancelled=present.length?await resolveActivity(zone,source,present):[];
   if((cancelled.length || present.length!==batch.length) && gm() && effect.parent.effects.has(effect.id)) {
     const charged=new Set(present.map(creatureKey));
     for(const target of cancelled) charged.delete(creatureKey(target));
     const release=new Set(reservations.filter(use=>!charged.has(use.who)).map(use=>use.id));
-    await effect.setFlag(ID,"ledger",(effect.getFlag(ID,"ledger")??[]).filter(use=>!release.has(use.id)));
+    await setZoneFlag(effect,"ledger",(effect.getFlag(ID,"ledger")??[]).filter(use=>!release.has(use.id)));
   }
 }
 function appeared(row) {
@@ -144,12 +143,12 @@ function moveCandidates(row,points,key,mode) {
     routeCovers(points,body(target),row.zone.radius,mode) &&
     ((row.zone.preset??row.zone.traits)!=="woodland" || sees(row.source,target)));
 }
-function swept(row,points,key,mode,selection,arrival) {
-  if(!row.zone.events.includes("sweep") || selection?.size===0) return;
+function swept(row,points,key,mode,request,arrival) {
+  if(!row.zone.events.includes("sweep")) return;
   resolution=resolution.then(async()=>{
     await arrival;
     if(!gm() || !live(row.effect,row.zone) || canvas.scene?.id!==row.template.parent.id) return;
-    const targets=moveCandidates(row,points,key,mode).filter(t=>!selection || selection.has(t.id));
+    const targets=selectedMoveTargets(moveCandidates(row,points,key,mode),request);
     if(targets.length) await trigger(row,targets,key);
   }).catch(warn);
 }
@@ -184,16 +183,6 @@ function turnChanged(combat,previous,current) {
   if(!target || target.parent.id!==canvas.scene?.id) return;
   for(const row of sceneZones(target.parent)) if(row.zone.events.includes("end") && within(center(row),body(target),row.zone.radius)) enqueue(row,target,turnKey(combat,previous));
 }
-async function expire() {
-  if(!gm()) return;
-  const actors=new Set(game.actors.contents);
-  for(const scene of game.scenes) for(const t of scene.tokens) if(!t.actorLink && t.actor) actors.add(t.actor);
-  for(const actor of actors) for(const effect of actor.effects) {
-    const z=effect.getFlag(ID,"zone");
-    if(z?.expires!=null && z.expires<=game.time.worldTime) await effect.delete();
-  }
-  requestSync();
-}
 Hooks.once("init",()=>{
   const i18n = {t, registerTranslations, translationInfo, translationCredit};
   game.modules.get(ID).api = {configure, i18n};
@@ -208,7 +197,7 @@ Hooks.once("ready",()=>{
   installTemplateHooks({live,currentCombat,appeared,swept,warn});
   const startArea=effect=>{
     const zone=effect.getFlag(ID,"zone");
-    if(!gm() || !zone || zone.anchor==="template" || !zone.events.includes("appear") || !live(effect,zone)) return;
+    if(!gm() || !zone || zone.templateId || zone.anchor==="template" || !zone.events.includes("appear") || !live(effect,zone)) return;
     const source=fromUuidSync(zone.sourceUuid);
     if(source) appeared({source,effect,zone});
   };
@@ -218,11 +207,23 @@ Hooks.once("ready",()=>{
   });
   Hooks.on("moveToken",moved);
   Hooks.on("combatTurnChange",turnChanged);
-  for(const hook of ["canvasReady","createToken","deleteToken","userConnected","updateCombat"]) Hooks.on(hook,requestSync);
+  for(const hook of ["canvasReady","createToken","deleteToken","updateCombat"]) Hooks.on(hook,requestSync);
   for(const hook of ["createActiveEffect","updateActiveEffect","deleteActiveEffect"]) Hooks.on(hook,e=>{
     if(e.getFlag(ID,"zone") || e.getFlag(ID,"slow")) requestSync();
   });
-  Hooks.on("updateWorldTime",()=>expire().catch(warn));
-  Hooks.on("userConnected",()=>{rememberMarkers();requestSync();});
-  rememberMarkers();expire().catch(warn);requestSync();
+  for(const hook of ["createActiveEffect","updateActiveEffect"]) Hooks.on(hook,e=>{if(gm()) expiry.track(e);});
+  Hooks.on("deleteActiveEffect",e=>expiry.forget(e));
+  const expire=()=>expiry.expire().catch(warn);
+  Hooks.on("updateWorldTime",expire);
+  function refreshWorld() {
+    if(!gm()) return;
+    expiry.rebuild();
+    rememberMarkers();
+    expire();
+    requestSync();
+  }
+  Hooks.on("userConnected",refreshWorld);
+  Hooks.on("createToken",token=>{if(gm() && !token.actorLink && token.actor) for(const e of token.actor.effects) expiry.track(e);});
+  Hooks.on("deleteToken",token=>{if(!token.actorLink && token.actor) for(const e of token.actor.effects) expiry.forget(e);});
+  refreshWorld();
 });

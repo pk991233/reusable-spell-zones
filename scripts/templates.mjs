@@ -1,4 +1,5 @@
-import {ID, feetPerUnit, routeLength, turnKey} from "./rules.mjs";
+import {endZone,removeZoneTemplate,setZoneFlag,worldActors} from "./lifecycle.mjs";
+import {ID, feetPerUnit, sceneFeetPerPixel, routeLength, turnKey} from "./rules.mjs";
 import {t} from "./i18n.mjs";
 import {esc} from "./interface.mjs";
 import {animateTemplateMove,pendingTemplateAnimation,stopTemplateAnimation} from "./movement-animation.mjs";
@@ -21,7 +22,7 @@ export function circleAppearance(scene, zone) {
 }
 
 export function templatePoint(template, zone, at=template) {
-  const scene=template.parent, unit=feetPerUnit(scene), scale=scene.grid.distance*unit/scene.grid.size;
+  const scene=template.parent, unit=feetPerUnit(scene), scale=sceneFeetPerPixel(scene);
   return {x:at.x*scale,y:at.y*scale,z:at.elevation*unit,rx:0,ry:0,height:zone.height??0};
 }
 
@@ -63,21 +64,24 @@ export function installTemplateHooks({live,currentCombat,appeared,swept,warn}) {
   const schedule=fn=>{if(game.user.isActiveGM) writes=writes.then(()=>game.user.isActiveGM && fn()).catch(warn);};
   async function ensure(effect) {
     const zone=effect.getFlag(ID,"zone");
-    if(zone?.anchor!=="template" || !live(effect,zone)) return;
+    if(!zone?.templateId || !live(effect,zone)) return;
     const scene=game.scenes.get(zone.sourceScene);
     if(!scene || scene.templates.has(zone.templateId)) return;
-    if(effect.getFlag(ID,"templateCreated")) return effect.delete();
-    const unit=feetPerUnit(scene), scale=scene.grid.size/(scene.grid.distance*unit);
+    if(effect.getFlag(ID,"templateCreated")) return endZone(effect);
+    const unit=feetPerUnit(scene), scale=1/sceneFeetPerPixel(scene);
     await scene.createEmbeddedDocuments("MeasuredTemplate",[{_id:zone.templateId,...circleAppearance(scene, zone),
       x:Math.round(zone.point.x*scale),y:Math.round(zone.point.y*scale),elevation:zone.point.z/unit,
       author:zone.userId,
       flags:{[ID]:{effect:effect.uuid}}}],{keepId:true});
-    if(effect.parent.effects.has(effect.id)) await effect.setFlag(ID,"templateCreated",true);
+    await setZoneFlag(effect,"templateCreated",true);
   }
   Hooks.on("preUpdateMeasuredTemplate",(template,change,options)=>{
     if(!template.getFlag(ID,"effect")) return;
     const row=templateRow(template);
     if(!row) return;
+    if(row.zone.anchor==="fixed" && ["x","y","elevation"].some(k=>k in change && change[k]!==template[k])) {
+      ui.notifications.warn(t("move.Fixed"));return false;
+    }
     if("distance" in change || "t" in change) {
       if((change.distance??template.distance)!==template.distance || (change.t??template.t)!==template.t) {
         ui.notifications.warn(t("move.ResizeBeforeCast"));return false;
@@ -95,7 +99,7 @@ export function installTemplateHooks({live,currentCombat,appeared,swept,warn}) {
     const error=moveError(template,row,from,to,combat);
     if(error || !game.users.activeGM) {ui.notifications.warn(error??t("move.RequiresGM"));return false;}
     foundry.utils.setProperty(change,`flags.${ID}.moveRequest`,{id:foundry.utils.randomID(),from,to,turn,revision,
-      mode:plan?.mode??row.zone.moveMode??"path",selection:plan?.selection??null,via:[]});
+      mode:plan?.mode??row.zone.moveMode??"path",selection:plan?.selection??null,excluded:plan?.excluded??[],resolveTargets:plan?.resolveTargets!==false,via:[]});
   });
   async function confirmMove(template,request,user,row,reasons) {
     const key=JSON.stringify([template.uuid,request.id]);
@@ -118,13 +122,14 @@ export function installTemplateHooks({live,currentCombat,appeared,swept,warn}) {
       return;
     }
     const row=templateRow(template), user=game.users.get(userId);
-    if(!row || template.getFlag(ID,"moveRequest")?.id!==request.id ||
+    if(!row || row.zone.anchor==="fixed" || template.getFlag(ID,"moveRequest")?.id!==request.id ||
       !template.parent.templates.has(template.id) || !live(row.effect,row.zone) || !user?.active ||
       !(user.isGM || template.testUserPermission(user,"OWNER"))) return;
     const {from,to}=request, combat=currentCombat(template.parent);
     if(!to || !from || ![to.x,to.y,to.elevation].every(Number.isFinite) || !samePosition(from,template) ||
       request.revision!==(template.getFlag(ID,"moveRevision")??0) || !["path","end"].includes(request.mode) ||
       (request.selection!=null && !Array.isArray(request.selection)) ||
+      (request.excluded!=null && !Array.isArray(request.excluded)) ||
       request.turn!==(combat?turnKey(combat,combat.current):null)) return;
     // Older requests and ordinary document updates describe one straight segment.
     const via=request.via??[];
@@ -147,8 +152,9 @@ export function installTemplateHooks({live,currentCombat,appeared,swept,warn}) {
     await template.update({...position(to),[`flags.${ID}.moveTurn`]:moveTurn,
       [`flags.${ID}.moveRevision`]:revision,[`flags.${ID}.-=moveRequest`]:null},{zoneMove:true,zoneRoute:route});
     const arrival=animateTemplateMove(template,revision,route);
-    if(combat && canvas.scene?.id===template.parent.id) swept(row,points,request.turn,request.mode,
-      request.selection && new Set(request.selection),arrival);
+    if(combat && request.resolveTargets!==false && canvas.scene?.id===template.parent.id) {
+      swept(row,points,request.turn,request.mode,request,arrival);
+    }
     if(moveTurn && midi && !midiSpent) await row.source.actor.setFlag("midi-qol","actions.action",true);
   }
   Hooks.on("updateMeasuredTemplate",(template,change,options,userId)=>{
@@ -173,26 +179,27 @@ export function installTemplateHooks({live,currentCombat,appeared,swept,warn}) {
   });
   Hooks.on("deleteMeasuredTemplate",template=>schedule(async()=>{
     const row=templateRow(template);
-    if(row) await row.effect.delete();
+    if(row) await endZone(row.effect);
   }));
   Hooks.on("deleteActiveEffect",effect=>schedule(async()=>{
     const z=effect.getFlag(ID,"zone"), template=game.scenes.get(z?.sourceScene)?.templates.get(z?.templateId);
-    if(template?.getFlag(ID,"effect")===effect.uuid) await template.delete();
+    if(template) await removeZoneTemplate(template,effect.uuid);
   }));
   function effectChanged(effect) {
     const zone=effect.getFlag(ID,"zone");
-    if(zone?.anchor==="template") schedule(()=>ensure(effect));
+    if(zone?.templateId) schedule(()=>ensure(effect));
   }
   Hooks.on("createActiveEffect",effectChanged);
   Hooks.on("updateActiveEffect",effectChanged);
   function reconcile() {
     schedule(async()=>{
-      const actors=new Set(game.actors.contents);
       for(const scene of game.scenes) {
-        for(const token of scene.tokens) if(!token.actorLink && token.actor) actors.add(token.actor);
-        for(const template of scene.templates) if(template.getFlag(ID,"effect") && !templateRow(template)) await template.delete();
+        for(const template of scene.templates) {
+          const owner=template.getFlag(ID,"effect");
+          if(owner && !templateRow(template)) await removeZoneTemplate(template,owner);
+        }
       }
-      for(const actor of actors) for(const effect of actor.effects) if(effect.getFlag(ID,"zone")?.templateId) await ensure(effect);
+      for(const actor of worldActors()) for(const effect of actor.effects) if(effect.getFlag(ID,"zone")?.templateId) await ensure(effect);
     });
   }
   Hooks.on("userConnected",reconcile);

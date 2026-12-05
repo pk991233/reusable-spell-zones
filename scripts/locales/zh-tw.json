@@ -48,7 +48,10 @@
         "TemplateOption": "{zone} · {source}（{x}, {y}）",
         "Title": "移動模板",
         "Unlimited": "不限",
-        "WrongTurn": "只能在施放者自己的回合移動模板。"
+        "WrongTurn": "只能在施放者自己的回合移動模板。",
+        "MoveOnly": "只移動模板，略過本次結算",
+        "NoVisibleTargets": "名單中沒有可見的候選目標。",
+        "Fixed": "這是固定範圍，請從物品設定選擇可移動模板。"
       },
       "ui": {
         "activityHint": "啟動活動處理原本的消耗與持續時間。觸發活動使用相同施法環階，略過資源與動作消耗。",
@@ -127,7 +130,11 @@
         "woodlandController": "咒喚林地精群｜豁免詢問對象",
         "woodlandControllerHint": "選擇由誰決定是否要求目標豁免。玩家模式下，若施法角色的擁有者都不在線，由 DM 決定。",
         "woodlandSave": "{source} 要求 {target} 進行感知豁免嗎？",
-        "woodlandTraits": "林地精群的視線與豁免詢問"
+        "woodlandTraits": "林地精群的視線與豁免詢問",
+        "saveOutcome": "豁免成功時的傷害",
+        "chooseOutcome": "請選擇豁免成功時的傷害",
+        "full": "成功全傷",
+        "showFixedTemplate": "在地圖上顯示固定範圍"
       },
       "zone": {
         "ActivateArea": "啟動範圍",

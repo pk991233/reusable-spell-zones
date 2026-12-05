@@ -1,4 +1,4 @@
-import { ID, PRESETS, configFor, durationSeconds } from "./rules.mjs";
+import { ID, PRESETS, configFor, durationSeconds, needsTemplate } from "./rules.mjs";
 import { castChoices, esc } from "./interface.mjs";
 import {t} from "./i18n.mjs";
 
@@ -68,7 +68,7 @@ async function attach(context,activity,usage,results) {
   const zone={...config,...choices,dc,level,name:original.name,itemId:original.id,actorId:actor.id,
     sourceUuid:source.uuid,sourceScene:source.parent.id,userId:game.user.id,expires:seconds?game.time.worldTime+seconds:null,
     concentration:!!concentration};
-  if (zone.anchor==="template") zone.templateId=foundry.utils.randomID();
+  if (needsTemplate(zone)) zone.templateId=foundry.utils.randomID();
   const combat=game.combat;
   if(combat?.started && (!combat.scene || combat.scene.id===source.parent.id)) {
     zone.castTurn={combatId:combat.id,round:combat.round,turn:combat.turn,combatantId:combat.current.combatantId};

@@ -112,24 +112,26 @@ export function inferDescription(input) {
   const sentences=text.split(/[。!?\n;；]|\.(?=\s|$)/).filter(Boolean);
   const rider=sentences.find(s=>/若命中|命中時|on (?:a )?hit/i.test(s) && /額外|extra|additional/i.test(s));
   const attackLine=sentences.find(s=>/(?:法術|武器)?攻擊[^。]{0,25}優勢|advantage on [^.;]{0,30}attack rolls?/i.test(s) && /區域|範圍|圓柱|其中|area|sphere|cylinder|inside|within/i.test(s));
-  if(attackLine && moving) {
+  const placed=fields.anchor==="template" || fields.anchor==="fixed";
+  if(attackLine && placed) {
     fields.attackAdvantage=true;
     fields.attackKind=/法術攻擊|spell attack/i.test(attackLine)?"spell":/武器攻擊|weapon attack/i.test(attackLine)?"weapon":"all";
     const [extra]=damageIn(rider??"");
     if(extra){fields.hitDice=`${extra.number}d${extra.denomination}`;fields.hitType=extra.type;}
   }
-  if((rider || attackLine) && (!attackLine || !moving)) notes.push(t("zone.CheckAttackSettings"));
+  if((rider || attackLine) && (!attackLine || !placed)) notes.push(t("zone.CheckAttackSettings"));
   const scaling=sentences.filter(s=>/每高於|每升|每高一環|for each spell slot level|for each slot level/i.test(s));
   const main=sentences.filter(s=>s!==rider && !scaling.includes(s)).join(" ");
   const parts=damageIn(main);
   const diceExpressions=main.match(/\d+\s*d\s*\d+/gi)??[];
   const simpleDamage=parts.length===1 && diceExpressions.length===1 && !/\d+\s*d\s*\d+\s*[+-]/i.test(main);
   const ability=save.length===1?save[0][0]:null;
-  const half=/成功(?:時|則|的話)?[^。.!?\n]{0,14}(?:減半|半數|一半|半傷)|half (?:as much )?(?:damage|as much) on a successful|half damage on a success/i.test(text);
+  const half=/成功(?:時|則|的話)?[^。.!?\n]{0,14}(?:減半|半數|一半|半傷)|\bhalf (?:as much(?: damage)?|damage) on a success(?:ful(?: (?:save|one|saving throw))?)?\b|\bon a success(?:ful (?:save|saving throw|one))?\b[^.!?\n;]{0,55}\bhalf (?:as much(?: damage)?|the damage|damage)\b/i.test(text);
+  const noDamage=/成功[^。.!?\n]{0,15}(?:無傷|(?:不受|免受)(?:任何)?傷害)|\bno damage on a success|\bon a success(?:ful (?:save|saving throw|one))?\b[^.!?\n;]{0,45}\bno damage\b/i.test(text);
+  const onSave=half && !noDamage ? "half" : noDamage && !half ? "none" : null;
   const dcText=text.match(/\bDC\s*(\d+)|豁免\s*(?:難度|DC)\s*(\d+)/i);
-  const effect={ability,dc:dcText?Number(dcText[1]??dcText[2]):null,damage:simpleDamage?parts[0]:null,onSave:half?"half":"none"};
-  if(ability && simpleDamage && !half && !/成功[^。.!?\n]{0,15}(?:無傷|不受|免受)|no damage on a success/i.test(text))
-    notes.push(t("zone.CheckSaveResult"));
+  const effect={ability,dc:dcText?Number(dcText[1]??dcText[2]):null,damage:simpleDamage?parts[0]:null,onSave:simpleDamage?onSave:"none"};
+  if(ability && simpleDamage && !onSave) notes.push(t("zone.CheckSaveResult"));
   if(simpleDamage && scaling.length) {
     const increase=scaling.join(" ").match(/(?:增加|提升|increases? by)\s*(\d+)d(\d+)/i);
     if(increase && Number(increase[2])===parts[0].denomination) effect.damage.scaling={mode:"whole",number:Number(increase[1])};

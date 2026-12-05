@@ -1,4 +1,4 @@
-import {ID,feetPerUnit,routeLength,turnKey} from "./rules.mjs";
+import {ID,sceneFeetPerPixel,segmentLength,routeLength,turnKey} from "./rules.mjs";
 import {choosePoint,createPreview,movePreview,snapTemplatePoint} from "./placement.mjs";
 import {esc} from "./interface.mjs";
 import {position,templatePoint,templateRow,moveError} from "./templates.mjs";
@@ -67,7 +67,7 @@ export function trimRoute(points,feet,scale) {
   const route=[points[0]];
   let remaining=feet;
   for(const point of points.slice(1)) {
-    const last=route.at(-1),distance=Math.hypot(point.x-last.x,point.y-last.y)*scale;
+    const last=route.at(-1),distance=segmentLength(last,point)*scale;
     if(distance<=remaining+1e-7) {
       route.push(point);
       remaining-=distance;
@@ -83,14 +83,14 @@ export function trimRoute(points,feet,scale) {
 function moveState(row,currentCombat) {
   const {template,zone}=row,scene=template.parent,combat=currentCombat(scene);
   return {from:position(template),revision:template.getFlag(ID,"moveRevision")??0,
-    turn:combat?turnKey(combat,combat.current):null,scale:scene.grid.distance*feetPerUnit(scene)/scene.grid.size,
+    turn:combat?turnKey(combat,combat.current):null,scale:sceneFeetPerPixel(scene),
     budget:zone.moveRange>0?zone.moveRange:Infinity};
 }
 
 async function moveTemplate({sceneZones,currentCombat,moveCandidates},drag) {
   const scene=canvas.scene;
   if(!scene || !game.users.activeGM) return ui.notifications.warn(t("move.RequiresGM"));
-  const rows=sceneZones(scene).filter(row=>row.template && (game.user.isGM ||
+  const rows=sceneZones(scene).filter(row=>row.template && row.zone.anchor!=="fixed" && (game.user.isGM ||
     (row.template.testUserPermission(game.user,"OWNER") && !row.template.hidden)));
   const row=drag?rows.find(r=>r.template===drag.template):await chooseTemplate(rows);
   if(!row) return;
@@ -107,6 +107,7 @@ async function moveTemplate({sceneZones,currentCombat,moveCandidates},drag) {
   const preview=createPreview(scene,from.elevation,zone,from);
   const ruler=createMovementRuler(scale);
   const excluded=new Set();
+  let resolveTargets=true;
   let points=[from], mode=zone.moveMode??"path", pick=drag?.pick;
   try {
     await preview.draw();
@@ -122,14 +123,14 @@ async function moveTemplate({sceneZones,currentCombat,moveCandidates},drag) {
       }
       if(!pick || preview.destroyed || !current()) break;
       points.push({...pick.endpoint,free:pick.free});
-      const plan=await reviewMove(row,{points,scale,turn,preview,ruler,budget,mode,excluded},moveCandidates);
+      const plan=await reviewMove(row,{points,scale,turn,preview,ruler,budget,mode,excluded,resolveTargets},moveCandidates);
       if(!plan || preview.destroyed) return;
       if(!current()) break;
-      points=plan.points;mode=plan.mode;
+      points=plan.points;mode=plan.mode;resolveTargets=plan.resolveTargets;
       if(plan.action==="waypoint") {pick=null;continue;}
       // A closed path is a real move even when the document coordinates do not change.
       await template.setFlag(ID,"moveRequest",{id:foundry.utils.randomID(),from,revision,turn,mode,
-        via:points.slice(1,-1).map(position),to:position(points.at(-1)),selection:plan.selection});
+        via:points.slice(1,-1).map(position),to:position(points.at(-1)),selection:null,excluded:plan.excluded,resolveTargets});
       return;
     }
     if(!current()) ui.notifications.warn(t("move.Changed"));
@@ -139,7 +140,7 @@ async function moveTemplate({sceneZones,currentCombat,moveCandidates},drag) {
   }
 }
 
-async function reviewMove(row,{points,scale,turn,preview,ruler,budget,mode:initialMode,excluded},moveCandidates) {
+export async function reviewMove(row,{points,scale,turn,preview,ruler,budget,mode:initialMode,excluded,resolveTargets},moveCandidates) {
   const {template,zone}=row;
   const max=routeLength(points)*scale;
   const inputMax=Math.ceil(max*100-1e-9)/100;
@@ -149,18 +150,20 @@ async function reviewMove(row,{points,scale,turn,preview,ruler,budget,mode:initi
   const content=`<p>${esc(summary)}</p>
     <label class="form-group">${esc(t("move.Distance"))}<input name="distance" type="number" min="0" step="any" max="${inputMax}" value="${inputMax}"></label>
     <label class="form-group">${esc(t("move.Mode"))}<select name="mode"><option value="path">${esc(t("move.Path"))}</option><option value="end"${initialMode==="end"?" selected":""}>${esc(t("move.End"))}</option></select></label>
+    <label class="form-group"><span>${esc(t("move.MoveOnly"))}</span><input type="checkbox" name="moveOnly" ${resolveTargets?"":"checked"}></label>
     <fieldset><legend>${esc(t("move.Targets"))}</legend><div data-zone-list style="max-height:32vh;overflow:auto"></div></fieldset>
     <p data-zone-distance role="status"></p><small class="hint">${esc(translationCredit())}</small>`;
   let review;
   const destroyed=Hooks.on("destroyMeasuredTemplate",object=>{if(object===preview) review?.close();});
   try {
     const result=action=>(_event,button)=>({action,points:route,mode:button.form.elements.namedItem("mode").value,
-      selection:listed.filter(t=>!excluded.has(t.id)).map(t=>t.id)});
+      excluded:listed.filter(t=>excluded.has(t.id)).map(t=>t.id),resolveTargets:!button.form.elements.namedItem("moveOnly").checked});
     return await dialog().wait({window:{title:t("move.Title")},position:{width:450},content,rejectClose:false,
       render:(_event,app)=>{
         review=app;
         if(preview.destroyed) {app.close();return;}
         const form=app.element.querySelector("form"), distance=form.elements.namedItem("distance"), mode=form.elements.namedItem("mode");
+        const moveOnly=form.elements.namedItem("moveOnly");
         const list=form.querySelector("[data-zone-list]"), status=form.querySelector("[data-zone-distance]");
         function refresh() {
           const feet=distance.valueAsNumber;
@@ -174,11 +177,11 @@ async function reviewMove(row,{points,scale,turn,preview,ruler,budget,mode:initi
           list.replaceChildren();
           for(const t of listed) {
             const label=document.createElement("label"), check=document.createElement("input");
-            label.className="form-group";check.type="checkbox";check.checked=!excluded.has(t.id);check.value=t.id;
+            label.className="form-group";check.type="checkbox";check.disabled=moveOnly.checked;check.checked=!excluded.has(t.id);check.value=t.id;
             check.addEventListener("change",()=>check.checked?excluded.delete(t.id):excluded.add(t.id));
             label.append(check,document.createTextNode(t.name));list.append(label);
           }
-          if(!listed.length) list.textContent=t(turn?"move.NoTargets":"move.OutsideCombat");
+          if(!listed.length) list.textContent=t(turn?"move.NoVisibleTargets":"move.OutsideCombat");
           const add=form.querySelector('button[data-action="waypoint"]');
           add.disabled=!valid || !actual || remaining<scale-1e-7;
           const distanceText=Number.isFinite(budget)
@@ -187,7 +190,7 @@ async function reviewMove(row,{points,scale,turn,preview,ruler,budget,mode:initi
           const hint=add.disabled?t("move.StopHint"):t("move.ContinueHint",{button:t("move.Continue")});
           status.textContent=`${distanceText} ${hint}`;
         }
-        distance.addEventListener("input",refresh);mode.addEventListener("change",refresh);refresh();
+        moveOnly.addEventListener("change",refresh);distance.addEventListener("input",refresh);mode.addEventListener("change",refresh);refresh();
       },
       buttons:[{action:"stop",label:t("move.Stop"),icon:"fa-solid fa-check",default:true,callback:result("stop")},
         {action:"waypoint",label:t("move.Continue"),icon:"fa-solid fa-route",callback:result("waypoint")}]});
@@ -220,7 +223,7 @@ function installDragPlanner(currentCombat,start) {
   const drags=new WeakMap();
   function begin(object) {
     const row=templateRow(object.document);
-    if(!row) return;
+    if(!row || row.zone.anchor==="fixed") return;
     const state=moveState(row,currentCombat);
     const drag={template:row.template,state,ruler:createMovementRuler(state.scale)};
     drags.set(object,drag);
