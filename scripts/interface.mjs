@@ -22,6 +22,11 @@ export function setupInterface(onChange) {
     get name() { return t(key === "rain" ? "ui.preset" : "ui.preset2024", {name: preset.name}); },
     scope:"world", config:true, type:Boolean, default:true, onChange
   });
+  game.settings.register(ID, "guardiansOnCast", {
+    get name() { return t("ui.guardiansOnCast"); },
+    get hint() { return t("ui.guardiansOnCastHint"); },
+    scope:"world", config:true, restricted:true, type:Boolean, default:true
+  });
   game.settings.register(ID, "woodlandSaveController", {
     get name() { return t("ui.woodlandController"); },
     get hint() { return [t("ui.woodlandControllerHint"), translationCredit()].filter(Boolean).join(" "); },

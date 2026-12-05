@@ -83,6 +83,8 @@
         "fixed": "施放時點選固定位置",
         "follow": "跟隨來源 Token",
         "gm": "DM 控管",
+        "guardiansOnCast": "靈體守衛：施放時結算",
+        "guardiansOnCastHint": "使用內建預設施放時，已在光環內的受影響生物立即進行豁免，計入同一回合的次數上限。",
         "guardiansTraits": "靈體守衛的豁免名單與減速",
         "half": "成功半傷",
         "height": "圓柱高度（0 為球形）",

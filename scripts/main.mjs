@@ -7,11 +7,13 @@ import { installCastHooks, resolveActivity } from "./activities.mjs";
 import {installTemplateHooks,templatePoint,templateRow} from "./templates.mjs";
 import {installZoneAttacks} from "./zone-attacks.mjs";
 import {installMoveControl} from "./movement-ui.mjs";
+import {guardianAuras} from "./guardian-aura.mjs";
 
 const gm=()=>game.user?.isActiveGM;
 const warn=e=>{ console.error(ID,e); ui.notifications.error(esc(t("zone.Error", {message:e.message ?? e}))); };
 const affected=new Set();
 const expiry=expiryTracker();
+const auras=guardianAuras(sceneZones);
 let syncing=false, dirty=false, resolution=Promise.resolve();
 const activeEffect=e=>e && !e.disabled && !e.isSuppressed;
 function live(effect,zone) {
@@ -190,11 +192,22 @@ Hooks.once("init",()=>{
   Hooks.callAll(ID + ".translationsReady", i18n);
   installMoveControl({sceneZones,currentCombat,moveCandidates});
 });
-Hooks.once("setup",()=>setupInterface(requestSync));
+Hooks.once("setup",()=>setupInterface(()=>{auras.refresh();requestSync();}));
 Hooks.once("ready",()=>{
   const splitAttack=installZoneAttacks(sceneZones,center);
   installCastHooks(splitAttack);
   installTemplateHooks({live,currentCombat,appeared,swept,warn});
+  // Visuals run on every client, including players and clients joining mid-cast.
+  for(const hook of ["canvasReady","createToken","deleteToken","updateWorldTime"]) Hooks.on(hook,auras.refresh);
+  Hooks.on("drawToken",token=>{if(!token.isPreview) auras.refresh();});
+  Hooks.on("updateToken",(_token,changes)=>{
+    if(["width","height","hidden","actorId","actorLink"].some(key=>key in changes)) auras.refresh();
+  });
+  for(const hook of ["createActiveEffect","updateActiveEffect","deleteActiveEffect"]) Hooks.on(hook,e=>{
+    if(e.getFlag(ID,"zone")) auras.refresh();
+  });
+  Hooks.on("canvasTearDown",auras.clear);
+  auras.refresh();
   const startArea=effect=>{
     const zone=effect.getFlag(ID,"zone");
     if(!gm() || !zone || zone.templateId || zone.anchor==="template" || !zone.events.includes("appear") || !live(effect,zone)) return;

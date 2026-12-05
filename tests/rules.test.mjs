@@ -378,6 +378,11 @@ test("Rain of Fire and arbitrary abilities select independent template configura
   assert.deepEqual(new Set(rain.events),new Set(["appear","sweep","enter","end"]));
   item.name="Conjure Woodland Beings";
   assert.ok(!configFor(item).events.includes("appear"));
+  item.name="Spirit Guardians";
+  assert.deepEqual(new Set(configFor(item).events),new Set(["appear","sweep","enter","end"]));
+  assert.equal(configFor(item).limit,1);
+  game.settings.get=(_id,key)=>key!=="guardiansOnCast";
+  assert.deepEqual(new Set(configFor(item).events),new Set(["sweep","enter","end"]));
   const custom={mode:"custom",anchor:"template",start:"cast",repeat:"save",radius:12,height:15,events:["enter"],limit:2};
   item.type="feat";item.getFlag=()=>custom;
   assert.deepEqual(configFor(item),custom);

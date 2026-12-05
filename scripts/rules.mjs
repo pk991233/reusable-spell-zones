@@ -41,7 +41,8 @@ export function configFor(item) {
   const template = key==="rain" ? {anchor:"template",height:40,placementRange:120,moveRange:60,
     moveMode:custom?.moveMode==="end"?"end":"path",moveAction:true,includeSource:true,attackAdvantage:true,hitDice:"1d6",hitType:"necrotic"} : {};
   return { preset: key, anchor: "follow", radius: PRESETS[key].radius, ...template,
-    events: Object.keys(EVENTS).filter(event=>event!=="appear" || key==="rain"),
+    events: Object.keys(EVENTS).filter(event=>event!=="appear" || key==="rain" ||
+      (key==="guardians" && game.settings.get(ID,"guardiansOnCast"))),
     limit: 1, start: start?.id, repeat: activities.find(a => a.save)?.id };
 }
 export function feetPerUnit(scene) {

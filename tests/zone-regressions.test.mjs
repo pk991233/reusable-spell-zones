@@ -6,12 +6,53 @@ import {inferDescription,planActivities} from "../scripts/description.mjs";
 import {endZone,expiryTracker,isEnding} from "../scripts/lifecycle.mjs";
 import {reviewMove} from "../scripts/movement-ui.mjs";
 import {installTemplateHooks} from "../scripts/templates.mjs";
+import {guardianAuras} from "../scripts/guardian-aura.mjs";
 
 function globalFor(context,key,value) {
   const old=Object.getOwnPropertyDescriptor(globalThis,key);
   globalThis[key]=value;
   context.after(()=>old?Object.defineProperty(globalThis,key,old):delete globalThis[key]);
 }
+
+test("guardian circles rebuild from current effects and stay attached without creating another rules source",context=>{
+  const scene={grid:{size:100,distance:5,units:"ft"}};
+  globalFor(context,"canvas",{ready:true,scene});
+  globalFor(context,"game",{user:{isGM:false}});
+  const graphics=[];
+  class Graphic {
+    position={set:(x,y)=>{this.center=[x,y];}};
+    clear(){return this;}
+    lineStyle(){return this;}
+    beginFill(){return this;}
+    drawCircle(x,y,r){this.radius=r;return this;}
+    endFill(){return this;}
+    destroy(){this.destroyed=true;this.parent=null;}
+  }
+  globalFor(context,"PIXI",{Graphics:Graphic});
+  const placeable=()=>({addChildAt(g){graphics.push(g);g.parent=this;return g;}});
+  const source={parent:scene,object:placeable(),width:1,height:1,x:100,y:200};
+  const zone={anchor:"follow",preset:"guardians",radius:15};
+  let rows=[{source,zone,effect:{uuid:"cast"}}];
+  const auras=guardianAuras(()=>rows);
+  auras.refresh();auras.refresh();
+  assert.equal(graphics.length,1);
+  assert.equal(graphics[0].eventMode,"none");
+  assert.deepEqual(graphics[0].center,[50,50]);
+  assert.equal(graphics[0].radius,350);
+  source.x+=500;source.width=2;auras.refresh();
+  assert.equal(graphics.length,1);
+  assert.deepEqual(graphics[0].center,[100,50]);
+  assert.equal(graphics[0].radius,400);
+  source.hidden=true;auras.refresh();assert.ok(graphics[0].destroyed);
+  source.hidden=false;auras.refresh();
+  source.object=placeable();auras.refresh();
+  assert.ok(graphics[1].destroyed);assert.equal(graphics[2].parent,source.object);
+  auras.clear();assert.ok(graphics[2].destroyed);
+  auras.refresh();assert.equal(graphics[3].parent,source.object);
+  rows=[];auras.refresh();assert.ok(graphics[3].destroyed);
+  rows=[{source,zone:{...zone,anchor:"fixed"},effect:{uuid:"fixed"}},{source,zone:{...zone,preset:"woodland"},effect:{uuid:"woodland"}}];
+  auras.refresh();assert.equal(graphics.length,4);
+});
 
 test("preset aliases must match the complete name or a stable identifier",()=>{
   const spell={type:"spell",system:{},name:""};

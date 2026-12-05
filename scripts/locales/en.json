@@ -83,6 +83,8 @@
         "fixed": "Pick a fixed point when cast",
         "follow": "Follow the source token",
         "gm": "GM decides",
+        "guardiansOnCast": "Spirit Guardians: resolve on casting",
+        "guardiansOnCastHint": "When this preset is cast, creatures already in the aura make the save. This counts toward the same once-per-turn limit.",
         "guardiansTraits": "Spirit Guardians exclusions and speed reduction",
         "half": "half damage on a successful save",
         "height": "Cylinder height (0 for a sphere)",
