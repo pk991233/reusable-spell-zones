@@ -195,7 +195,8 @@ Hooks.once("ready",()=>{
   installTemplateHooks({live,currentCombat,appeared,swept,warn});
   // Visuals run on every client, including players and clients joining mid-cast.
   for(const hook of ["canvasReady","createToken","deleteToken","updateWorldTime"]) Hooks.on(hook,auras.refresh);
-  Hooks.on("drawToken",token=>{if(!token.isPreview) auras.refresh();});
+  Hooks.on("drawToken",token=>{if(!token.isPreview || token._original) auras.refresh();});
+  Hooks.on("destroyToken",auras.forget);
   Hooks.on("updateToken",(_token,changes)=>{
     if(["width","height","hidden","actorId","actorLink"].some(key=>key in changes)) auras.refresh();
     if(["x","y","elevation","width","height","actorId","actorLink"].some(key=>key in changes)) requestSync();

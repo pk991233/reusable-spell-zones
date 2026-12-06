@@ -25,8 +25,8 @@ export async function syncGuardianSlow(actor,wanted) {
   catch(error) { if(!actor.effects.some(effect=>effect.getFlag(ID,"slow"))) throw error; }
 }
 
-// Keep the graphic on the Token so Foundry animates and hides both together.
-// The ActiveEffect alone owns the rules; drawing a circle never triggers a save.
+// Foundry moves a local clone while aiming, then animates the real token through
+// its waypoints. Parent each drawing to the object whose motion it represents.
 export function followAuras(sceneZones) {
   const circles = new Map();
 
@@ -40,6 +40,10 @@ export function followAuras(sceneZones) {
     if (!globalThis.canvas?.ready || !canvas.scene) return;
     const active = new Set();
     const scale = sceneFeetPerPixel(canvas.scene);
+    const previews=new Map();
+    for(const preview of canvas.tokens?.preview?.children ?? []) {
+      if(preview._original && !preview.destroyed) previews.set(preview._original,preview);
+    }
     for (const {source, effect, zone} of sceneZones(canvas.scene)) {
       if (zone.anchor !== "follow") continue;
       const token = source.object;
@@ -52,30 +56,44 @@ export function followAuras(sceneZones) {
       const trait=zone.preset ?? zone.traits;
       const color = trait==="guardians" ? (zone.type==="necrotic" ? 0xa67bdc : 0xe9bb58)
         : trait==="woodland" ? 0x60b97b : 0x648abc;
-      let circle = circles.get(id);
-      if (circle?.graphic.parent !== token || circle.graphic.destroyed) {
-        remove(id);
-        const graphic = token.addChildAt(new PIXI.Graphics(), 0);
-        graphic.eventMode = "none";
-        circle = {graphic};
-        circles.set(id, circle);
+      draw(id,token,radius,rx,ry,color);
+      const preview=previews.get(token);
+      if(preview) {
+        const previewId=id+".preview";
+        active.add(previewId);
+        draw(previewId,preview,radius,rx,ry,color);
       }
-      circle.graphic.position.set(source.width * canvas.scene.grid.size / 2, source.height * canvas.scene.grid.size / 2);
-      if (circle.radius === radius && circle.color === color && circle.rx===rx && circle.ry===ry) continue;
-      const graphic=circle.graphic.clear().lineStyle(2, color, 0.9).beginFill(color, 0.09);
-      if (rx || ry) graphic.drawRoundedRect(-rx-radius,-ry-radius,2*(rx+radius),2*(ry+radius),radius);
-      else graphic.drawCircle(0,0,radius);
-      graphic.endFill();
-      circle.rx=rx;
-      circle.ry=ry;
-      circle.radius = radius;
-      circle.color = color;
     }
     for (const id of circles.keys()) if (!active.has(id)) remove(id);
+  }
+
+  function draw(id,token,radius,rx,ry,color) {
+    let circle=circles.get(id);
+    if(circle?.graphic.parent!==token || circle.graphic.destroyed) {
+      remove(id);
+      const graphic=token.addChildAt(new PIXI.Graphics(),0);
+      graphic.eventMode="none";
+      circle={graphic};
+      circles.set(id,circle);
+    }
+    const center=token.document.getCenterPoint({x:0,y:0});
+    circle.graphic.position.set(center.x,center.y);
+    if(circle.radius===radius && circle.color===color && circle.rx===rx && circle.ry===ry) return;
+    const graphic=circle.graphic.clear().lineStyle(2,color,0.9).beginFill(color,token.isPreview ? 0 : 0.09);
+    if(rx || ry) graphic.drawRoundedRect(-rx-radius,-ry-radius,2*(rx+radius),2*(ry+radius),radius);
+    else graphic.drawCircle(0,0,radius);
+    graphic.endFill();
+    Object.assign(circle,{radius,color,rx,ry});
+  }
+
+  function forget(token) {
+    for(const [id,{graphic}] of circles) {
+      if(graphic.parent===token || graphic.parent?._original===token) remove(id);
+    }
   }
 
   function clear() {
     for (const id of circles.keys()) remove(id);
   }
-  return {refresh, clear};
+  return {refresh, forget, clear};
 }

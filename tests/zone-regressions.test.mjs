@@ -87,14 +87,15 @@ test("all following areas draw their own footprint and stay attached without cre
     position={set:(x,y)=>{this.center=[x,y];}};
     clear(){return this;}
     lineStyle(){return this;}
-    beginFill(){return this;}
+    beginFill(_color,alpha){this.fill=alpha;return this;}
     drawCircle(x,y,r){this.radius=r;return this;}
     drawRoundedRect(...bounds){this.bounds=bounds;return this;}
     endFill(){return this;}
     destroy(){this.destroyed=true;this.parent=null;}
   }
   globalFor(context,"PIXI",{Graphics:Graphic});
-  const placeable=()=>({addChildAt(g){graphics.push(g);g.parent=this;return g;}});
+  const placeable=()=>({document:{getCenterPoint:()=>({x:source.width*50,y:source.height*50})},
+    addChildAt(g){graphics.push(g);g.parent=this;return g;}});
   const source={parent:scene,object:placeable(),width:1,height:1,x:100,y:200};
   const zone={anchor:"follow",preset:"guardians",radius:15};
   let rows=[{source,zone,effect:{uuid:"cast"}}];
@@ -119,6 +120,15 @@ test("all following areas draw their own footprint and stay attached without cre
   auras.refresh();assert.equal(graphics.length,5);assert.equal(graphics[4].radius,400);
   rows.push({source,zone:{anchor:"follow",radius:10},effect:{uuid:"custom"}});
   auras.refresh();assert.deepEqual(graphics[5].bounds,[-250,-200,500,400,200]);
+  const clone={...placeable(),isPreview:true,_original:source.object};
+  canvas.tokens={preview:{children:[clone]}};
+  auras.refresh();auras.refresh();
+  assert.equal(graphics.length,8);
+  assert.deepEqual(graphics.slice(6).map(g=>[g.parent===clone,g.fill,g.eventMode]),[[true,0,"none"],[true,0,"none"]]);
+  assert.equal(graphics[4].fill,0.09);
+  auras.forget(clone);canvas.tokens.preview.children=[];
+  assert.ok(graphics[6].destroyed && graphics[7].destroyed);
+  assert.ok(!graphics[4].destroyed && !graphics[5].destroyed);
   rows=[];auras.refresh();assert.ok(graphics[4].destroyed && graphics[5].destroyed);
 });
 
