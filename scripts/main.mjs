@@ -149,6 +149,29 @@ function swept(row,points,key,mode,request,arrival) {
     if(targets.length) await trigger(row,targets,key);
   }).catch(warn);
 }
+export function movementBatches(row,token,points) {
+  const movingAura=row.source.id===token.id && row.zone.anchor==="follow";
+  if(!row.zone.events.includes(movingAura?"sweep":"enter")) return [];
+  const targets=movingAura?token.parent.tokens:[token];
+  const path=points.map(point=>movingAura?sourceBody(row.zone,token,point):body(token,point));
+  const batches=[];
+  for(const target of targets) {
+    if(!eligible(row,target)) continue;
+    const fixed=movingAura?body(target):center(row);
+    let entries=0;
+    for(let i=1;i<points.length;i++) {
+      const point=points[i];
+      const teleport=point.action==="blink" || point.action==="teleport" || point.teleport===true;
+      const hit=entry(path[i-1],path[i],fixed,row.zone.radius,teleport);
+      if(!hit || !inSight(row,target,hit,token)) continue;
+      // Group first entries across the whole route. Custom zones may allow re-entry.
+      (batches[entries] ??= []).push(target);
+      entries++;
+      if(entries>=row.zone.limit) break;
+    }
+  }
+  return batches;
+}
 function moved(token,movement) {
   if(!gm() || token.parent.id!==canvas.scene?.id) return;
   requestSync();
@@ -158,19 +181,7 @@ function moved(token,movement) {
   const points=[movement.origin,...(movement.passed?.waypoints??[])];
   if(points.length===1 || points.at(-1).x!==movement.destination.x || points.at(-1).y!==movement.destination.y || points.at(-1).elevation!==movement.destination.elevation) points.push(movement.destination);
   for(const row of sceneZones(token.parent)) {
-    const movingAura=row.source.id===token.id && row.zone.anchor==="follow";
-    if(!row.zone.events.includes(movingAura?"sweep":"enter"))continue;
-    const targets=movingAura?token.parent.tokens:[token];
-    const path=points.map(point=>movingAura?sourceBody(row.zone,token,point):body(token,point));
-    for(const target of targets) {
-      if(!eligible(row,target)) continue;
-      const fixed=movingAura?body(target):center(row);
-      for(let i=1;i<points.length;i++) {
-        const point=points[i];
-        const hit=entry(path[i-1],path[i],fixed,row.zone.radius,point.action==="blink" || point.action==="teleport" || point.teleport===true);
-        if(hit && inSight(row,target,hit,token)) enqueue(row,[target],key);
-      }
-    }
+    for(const batch of movementBatches(row,token,points)) enqueue(row,batch,key);
   }
 }
 function turnChanged(combat,previous,current) {

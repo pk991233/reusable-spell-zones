@@ -15,6 +15,27 @@ function globalFor(context,key,value) {
   context.after(()=>old?Object.defineProperty(globalThis,key,old):delete globalThis[key]);
 }
 
+test("one aura move shares the first entry across waypoints and respects the configured re-entry limit",async context=>{
+  globalFor(context,"Hooks",{once(){}});
+  const {movementBatches}=await import("../scripts/main.mjs");
+  const scene={grid:{size:100,distance:5,units:"ft"}};
+  const token=(id,x,y,elevation=0)=>({id,uuid:id,parent:scene,actor:{type:"npc"},width:1,height:1,x,y,elevation});
+  const caster=token("caster",0,0), first=token("first",400,0), second=token("second",800,400);
+  const exempt=token("exempt",500,0), high=token("above",400,0,50);
+  scene.tokens=[caster,second,exempt,first,high];
+  const zone={anchor:"follow",radius:5,events:["sweep","enter"],limit:1,exempt:[exempt.uuid]};
+  const row={source:caster,zone};
+  const origin={x:0,y:0}, corner={x:800,y:0}, end={x:800,y:800};
+  const route=[origin,corner,end,corner,origin];
+  assert.deepEqual(movementBatches(row,caster,route),[[second,first]]);
+  zone.limit=2;
+  assert.deepEqual(movementBatches(row,caster,route),[[second,first],[second,first]]);
+  assert.deepEqual(movementBatches(row,caster,[origin,{...corner,teleport:true}]),[]);
+  assert.deepEqual(movementBatches(row,first,[corner,origin]),[[first]]);
+  zone.events=["enter"];
+  assert.deepEqual(movementBatches(row,caster,route),[]);
+});
+
 test("guardian speeds use one actor effect across repeated syncs and repair only owned duplicates",async context=>{
   globalFor(context,"CONST",{ACTIVE_EFFECT_MODES:{MULTIPLY:1}});
   const docs=new Map(), writes=[];
