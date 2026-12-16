@@ -6,6 +6,10 @@ Foundry VTT 13 的 dnd5e 模組。在物品上設定一次，之後施放時由�
 
 ## 安裝
 
+0.9.7 支援 Foundry VTT 第 13 代（最低 13.347）與 dnd5e 5.0.0 起的 5.x 系統。模組會從該版本的施法訊息取得實際法術位環階與專注效果。Midi-QOL 為選用整合，請依世界所用的 dnd5e 版本選擇相容版本。
+
+在 Foundry 13.351、dnd5e 5.0.0 的獨立世界實測，僅啟用本模組。以四環法術位施放 2024 靈體守衛，兩個目標分別豁免失敗與成功，共用傷害 20，分別扣 20 與 10 HP。新回合移入可再次結算，四環法術位總共消耗一個。解除專注後兩個目標的步行速度都從 15 呎恢復為 30 呎。
+
 1. 在 Foundry 設定首頁開啟「附加模組 → 安裝模組」。
 2. 在 Manifest URL 貼上 `https://github.com/pk991233/reusable-spell-zones/releases/latest/download/module.json`。
 3. 進入世界，在「遊戲設定 → 管理模組」啟用「持續範圍自動結算」並重新載入。手動安裝時，將 Release 附件 `reusable-spell-zones.zip` 解壓到 `Data/modules/reusable-spell-zones/`，讓 `module.json` 位於此資料夾的第一層。

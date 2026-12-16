@@ -3,6 +3,16 @@ import assert from "node:assert/strict";
 import "./locale-fixture.mjs";
 import {ID,asksForSave,choosesExemptions,configFor,needsTemplate,presetKey,selectedMoveTargets} from "../scripts/rules.mjs";
 import {castChoices} from "../scripts/interface.mjs";
+import {castMetadata} from "../scripts/activities.mjs";
+
+test("both dnd5e 5.x message schemas retain the selected slot and concentration effect",()=>{
+  const spell={system:{level:3}}, usage={scaling:0};
+  const legacy={flags:{dnd5e:{use:{spellLevel:5,concentrationId:"old"}}}};
+  const modern={...legacy,system:{spellLevel:6,concentration:"new"}};
+  assert.deepEqual(castMetadata(spell,usage,{message:legacy}),{level:5,concentrationId:"old"});
+  assert.deepEqual(castMetadata(spell,usage,{message:modern}),{level:6,concentrationId:"new"});
+  assert.deepEqual(castMetadata(spell,{scaling:1},{}),{level:4,concentrationId:undefined});
+});
 import {inferDescription,planActivities} from "../scripts/description.mjs";
 import {endZone,expiryTracker,isEnding} from "../scripts/lifecycle.mjs";
 import {reviewMove} from "../scripts/movement-ui.mjs";

@@ -56,15 +56,25 @@ async function begin(activity,usage,dialog,message,config) {
     return result;
   } finally { pending.delete(castId); }
 }
+// dnd5e 5.0 stores usage metadata on the message flags. Later releases use message.system.
+export function castMetadata(original, usage, results) {
+  const message = results.message;
+  const legacy = message?.flags?.dnd5e?.use;
+  const concentrationId = message?.system?.concentration ?? legacy?.concentrationId;
+  const level = Number(message?.system?.spellLevel ?? legacy?.spellLevel
+    ?? (Number(original.system.level ?? 0) + Number(usage.scaling || 0)));
+  return {concentrationId, level};
+}
+
 async function attach(context,activity,usage,results) {
   const {source,original,choices,config,dc,seconds}=context;
-  const actor=source.actor, concentrationId=results.message?.system?.concentration;
-  const concentration=results.effects?.find(e=>e.id===concentrationId || (e.origin===original.uuid && e.statuses?.has(CONFIG.specialStatusEffects.CONCENTRATING))) ??
-    actor.effects.get(concentrationId);
+  const actor=source.actor;
+  const {concentrationId,level}=castMetadata(original,usage,results);
+  const concentration=actor.effects.get(concentrationId) ?? results.effects?.find(e=>
+    actor.effects.has(e.id) && e.origin===original.uuid && e.statuses?.has(CONFIG.specialStatusEffects.CONCENTRATING));
   if ((config.preset || activity.duration.concentration) && !concentration) {
     ui.notifications.warn(t("zone.MissingConcentration")); return;
   }
-  const level=Number(results.message?.system?.spellLevel ?? (Number(original.system.level??0)+Number(usage.scaling||0)));
   const zone={...config,...choices,dc,level,name:original.name,itemId:original.id,actorId:actor.id,
     sourceUuid:source.uuid,sourceScene:source.parent.id,userId:game.user.id,expires:seconds?game.time.worldTime+seconds:null,
     concentration:!!concentration};
