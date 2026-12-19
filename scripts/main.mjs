@@ -1,3 +1,4 @@
+import {registerSpellPresetMenu} from "./spell-preset.mjs";
 import {expiryTracker,isEnding,setZoneFlag,worldActors} from "./lifecycle.mjs";
 import { sees } from "./visibility.mjs";
 import {loadCatalogs, registerTranslations, t, translationCredit, translationInfo} from "./i18n.mjs";
@@ -200,6 +201,7 @@ Hooks.once("init",()=>{
   installMoveControl({sceneZones,currentCombat,moveCandidates});
 });
 Hooks.once("setup",()=>setupInterface(()=>{auras.refresh();requestSync();}));
+Hooks.once("setup",registerSpellPresetMenu);
 Hooks.once("ready",()=>{
   const splitAttack=installZoneAttacks(sceneZones,center);
   installCastHooks(splitAttack);
